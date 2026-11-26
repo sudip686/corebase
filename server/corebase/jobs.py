@@ -429,7 +429,7 @@ def run_export(db: Session, job: dict, cfg: dict) -> None:
                             z.writestr(f"files/{safe_name(h['hole_number'])}/{safe_name(f['filename'])}", blob(f["data"]))
     data = zbuf.getvalue()
     fid = store_file(db, f"{safe_name(job['name'])}.zip", data, "application/zip", user["id"])
-    expires = (datetime.now(timezone.utc) + timedelta(days=cfg.get("EXPORT_TTL_DAYS", 3))).isoformat(timespec="seconds")
+    expires = (datetime.now(timezone.utc) + timedelta(days=cfg.get("EXPORT_TTL_DAYS", 3))).isoformat(timespec="milliseconds")
     db.update("jobs", job["id"], {"status": "succeeded", "progress": 100, "finished_at": now(),
                                   "output_file_id": fid, "expires_at": expires,
                                   "error_summary": f"Exported {len(holes)} holes."})
@@ -506,7 +506,7 @@ def run_report_job(db: Session, job: dict, cfg: dict) -> None:
     else:
         data, ext, mime = write_csv(rows), "csv", "text/csv"
     fid = store_file(db, f"{safe_name(job['name'])}.{ext}", data, mime, job["created_by"])
-    expires = (datetime.now(timezone.utc) + timedelta(days=cfg.get("EXPORT_TTL_DAYS", 3))).isoformat(timespec="seconds")
+    expires = (datetime.now(timezone.utc) + timedelta(days=cfg.get("EXPORT_TTL_DAYS", 3))).isoformat(timespec="milliseconds")
     db.update("jobs", job["id"], {"status": "succeeded", "progress": 100, "finished_at": now(), "output_file_id": fid,
                                   "expires_at": expires, "error_summary": f"{res['total']} rows."})
     emit(db, g.user, "report", f"Report finished ({job['name']})", project_id=job["project_id"], job_id=job["id"])

@@ -77,13 +77,15 @@ CSV import layout: a header file has `HoleID` plus header field names; an interv
 
 ```bash
 make test     # backend tests (pytest, SQLite)
+make test-pg  # the same tests on PostgreSQL (set TEST_DATABASE_URL)
 make check    # frontend: JS syntax, htm template tag balance, imports
 make smoke    # headless render of every screen and main dialogs against a temporary server
 ```
 
 - API: Flask blueprints in `server/corebase/api/`; business rules in `server/corebase/domain/validation.py` (pure, unit-tested).
 - Web: no build step — edit `web/js/**` and reload. Preact + htm and AG Grid Community load from jsDelivr.
-- CI (`.github/workflows/ci.yml`) runs tests, the web check and a Docker build on every push and PR.
+- CI (`.github/workflows/ci.yml`) runs the tests on SQLite and PostgreSQL 16, the web checks, the headless smoke test and a Docker build on every push and PR.
+- `tools/pgshim/` is a tiny test-only stand-in for psycopg, for machines where the driver can't be installed (`PYTHONPATH=tools/pgshim`); production uses the real psycopg from requirements.txt.
 
 ## Licence and clean-room note
 

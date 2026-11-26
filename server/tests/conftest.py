@@ -35,9 +35,24 @@ class Api:
         return self.c.delete(url, headers=self._h())
 
 
+PG = os.environ.get("TEST_DATABASE_URL", "")
+
+
+def _reset_pg():
+    import psycopg
+    c = psycopg.connect(PG)
+    cur = c.cursor()
+    cur.execute("DROP SCHEMA IF EXISTS public CASCADE")
+    cur.execute("CREATE SCHEMA public")
+    c.commit()
+    c.close()
+
+
 @pytest.fixture()
 def app(tmp_path):
-    return create_app({"DATABASE_URL": f"sqlite:///{tmp_path}/t.db", "SECRET_KEY": "test-secret-key-for-unit-tests-only-32b", "RUN_JOBS": False,
+    if PG:
+        _reset_pg()
+    return create_app({"DATABASE_URL": PG or f"sqlite:///{tmp_path}/t.db", "SECRET_KEY": "test-secret-key-for-unit-tests-only-32b", "RUN_JOBS": False,
                        "DEMO_DATA": True, "ADMIN_EMAIL": ADMIN[0], "ADMIN_PASSWORD": ADMIN[1]})
 
 
