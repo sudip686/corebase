@@ -336,7 +336,7 @@ export function HolePage({ holeId, sheet }) {
   ${modal === "clone" && html`<${CloneHole} hole=${hole} tables=${tables} onClose=${() => setModal(null)} onDone=${(h) => navigate(`/holes/${h.id}`)} />`}
   ${modal === "rename" && html`<${RenameHole} hole=${hole} onClose=${() => setModal(null)} onDone=${() => ld.reload()} />`}
   ${modal === "state" && html`<${ChangeState} holes=${[hole]} onClose=${() => setModal(null)} onDone=${() => ld.reload()} />`}
-  ${modal === "export" && html`<${ExportOptions} count=${1} onClose=${() => setModal(null)} onExport=${(o) => exportHoles(hole.projectId, [hole.id], o)} />`}
+  ${modal === "export" && html`<${ExportOptions} projectId=${hole.projectId} count=${1} onClose=${() => setModal(null)} onExport=${(o) => exportHoles(hole.projectId, [hole.id], o)} />`}
   ${modal === "delete" && html`<${TypedDelete} title="Delete Drill Hole" what="drill hole" name=${hole.holeNumber} onClose=${() => setModal(null)}
     onConfirm=${() => api.del(`/holes/${hole.id}?confirm=${encodeURIComponent(hole.holeNumber)}`).then(() => { toast(`Deleted ${hole.holeNumber}`); navigate(`/projects/${hole.projectId}/drillhole`); })} />`}
   </div>`;

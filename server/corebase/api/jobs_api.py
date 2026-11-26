@@ -7,7 +7,8 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from ..db import dumps, loads, new_id, now
 from ..errors import ApiError
-from ..jobs import job_name, store_file
+from ..jobs import job_name, plan_file, read_csv, store_file
+from ..services import activity_bundle
 from ..security import login_required, require_hole, require_project
 from .projects import page_args
 
@@ -63,8 +64,45 @@ def create_import(pid: str):
         mapping = json.loads(request.form.get("mapping") or "{}")
     except ValueError:
         raise ApiError(422, "INVALID", "Mapping must be JSON.") from None
-    j = _new_job("import", project, {"activityId": activity_id, "fileIds": ids, "mapping": mapping}, key)
+    existing = request.form.get("existing", "update")
+    if existing not in ("update", "create_only"):
+        raise ApiError(422, "INVALID", "Unknown option for existing holes.")
+    j = _new_job("import", project, {"activityId": activity_id, "fileIds": ids, "mapping": mapping,
+                                     "existing": existing}, key)
     return jsonify(job_dict(j)), 202
+
+
+@bp.post("/projects/<pid>/imports/preview")
+@login_required
+def preview_import(pid: str):
+    """Mapping step: suggest a target and column mapping for each file (nothing is stored)."""
+    require_project(pid, "edit")
+    activity_id = request.form.get("activityId", "")
+    if not g.db.one("SELECT 1 AS x FROM project_activities WHERE project_id = ? AND activity_id = ?", [pid, activity_id]):
+        raise ApiError(422, "INVALID", "Choose an activity of this project.")
+    b = activity_bundle(g.db, activity_id)
+    targets = [{"id": "header", "name": b["header"]["name"] or "Header", "kind": "header",
+                "fields": [{"id": f["id"], "name": f["name"], "type": f["type"], "required": f.get("required", False)}
+                           for f in b["header"]["fields"] if f["type"] != "file"]}]
+    targets += [{"id": t["id"], "name": t["name"], "kind": t["rule_type"],
+                 "fields": [{"id": c["id"], "name": c["name"], "type": c["type"], "required": c.get("required", False)}
+                            for c in t["columns"]]} for t in b["tables"]]
+    files = []
+    for f in request.files.getlist("files"):
+        rows = read_csv(f.read())
+        if not rows:
+            files.append({"name": f.filename, "columns": [], "sample": [], "rowCount": 0, "error": "File is empty"})
+            continue
+        head = [h.strip() for h in rows[0]]
+        plan = plan_file(head, {}, b["header"]["fields"], b["tables"])
+        col = lambda i: head[i] if i is not None else ""  # noqa: E731
+        files.append({"name": f.filename, "columns": head, "sample": rows[1:4], "rowCount": max(0, len(rows) - 1),
+                      "error": plan["error"][1] if plan["error"] else None,
+                      "mapping": {"target": plan["target"], "holeColumn": col(plan["hole_idx"]),
+                                  "fromColumn": col(plan["from_idx"]), "toColumn": col(plan["to_idx"]),
+                                  "columns": {head[i]: d["id"] for i, d in plan["colmap"].items()} |
+                                             {h: "" for h in plan["unmapped"]}}})
+    return jsonify(targets=targets, files=files)
 
 
 @bp.post("/projects/<pid>/exports")
@@ -83,7 +121,13 @@ def create_export(pid: str):
         if hole["project_id"] != pid:
             raise ApiError(422, "INVALID", "All holes must belong to this project.")
     params = {"holeIds": hole_ids, "quoting": "all" if d.get("quoting") == "all" else "minimal",
-              "dateFormat": "mdy" if d.get("dateFormat") == "mdy" else "iso"}
+              "dateFormat": d.get("dateFormat") if d.get("dateFormat") in ("mdy", "dmy") else "iso"}
+    if d.get("templateId"):
+        t = g.db.one("SELECT * FROM export_templates WHERE id = ? AND project_id = ?", [d["templateId"], pid])
+        if not t or not (t["shared"] or t["created_by"] == g.user["id"] or g.user["is_admin"]):
+            raise ApiError(422, "INVALID", "Unknown export template.")
+        params.update(quoting=t["quoting"], dateFormat=t["date_format"],
+                      template={"files": loads(t["files"], []), "includeFiles": bool(t["include_files"])})
     j = _new_job("export", project, params, key)
     return jsonify(job_dict(j)), 202
 

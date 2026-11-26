@@ -14,10 +14,11 @@ CoreBase is a web app for logging drill holes: configurable headers and interval
 | Hole header | Autosave on blur, required/min/max/list/date checks with inline errors, file field, **Status** New → In Progress (only when the header is valid), locked = read-only |
 | Tables | AG Grid: blank last row, From prefilled from previous To, Thickness, red error cells with messages (`To must be greater than From.`, `Overlap 5 - 10 is not allowed.`, `Gap 5 - 7 is not allowed.`), ‹ › error navigation, show-only-errors, Create Rows, Jump to Depth, Copy Rows, right-click menu (Delete Selected Row(s), Merge, Split Row, Insert Row Above/Below), download CSV |
 | Events | Events list, Jobs list with download/log, Posts with replies, Visible By and Link to Object |
-| Site Settings | Lists (values, colours, active), Tables (type, gaps/overlaps/duplicates, overlap policy, columns), Headers (fields), Activities (header + tables, prefix), Projects (activities, members editor/read-only), Users (admin, reviewer, active, reset password) |
-| Jobs | Import is all-or-nothing with a downloadable error log; export ZIP (one CSV per header/table, CRLF, quoting option, date format), links expire after 3 days |
+| Site Settings | Fields library (every field/column and where it's used), Lists (values, colours, active), Tables (type, gaps/overlaps/duplicates, overlap policy, columns), Headers (fields), Activities (header + tables, prefix), Projects (activities, members editor/read-only), Users (admin, reviewer, active, reset password) |
+| Export Templates | Named per-project templates: choose files (header/tables), columns and order, quoting, date format (YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY), include files, shared/private; pick one in Export Options |
+| Jobs | Import has a mapping step (file → header/table/skip, HoleID/From/To columns, column → field), duplicate-hole check, update-or-stop policy, and is all-or-nothing with a downloadable error log; export ZIP (one CSV per header/table, CRLF, quoting option, date format), links expire after 3 days |
 
-Not yet built: import mapping UI, export templates, Fields library, validation formulas, striplog, maps/coordinates, sampling/dispatch, QAQC charts, custom reports.
+Not yet built: validation formulas, striplog, maps/coordinates, sampling/dispatch, QAQC charts, custom reports.
 
 ## Deploy to Render (about 5 minutes)
 

@@ -165,6 +165,57 @@ def write_csv(rows: list[list], quoting: str = "minimal") -> bytes:
 
 
 # ---------------------------------------------------------------- import
+def plan_file(head: list[str], fmap: dict, header_fields: list, tables: list) -> dict:
+    """Decide where one CSV goes and how its columns map. `fmap` (from the mapping UI) may set
+    target ('header' | table id | 'skip'), holeColumn/fromColumn/toColumn and columns {csv: def id or ''}."""
+    keys = [norm(h) for h in head]
+    idx = lambda name: head.index(name) if name in head else None  # noqa: E731
+    out = {"target": None, "table": None, "hole_idx": None, "from_idx": None, "to_idx": None,
+           "colmap": {}, "unmapped": [], "error": None}
+    out["hole_idx"] = idx(fmap.get("holeColumn")) if fmap.get("holeColumn") else \
+        next((i for i, k in enumerate(keys) if k in HOLE_KEYS), None)
+    out["from_idx"] = idx(fmap.get("fromColumn")) if fmap.get("fromColumn") else \
+        next((i for i, k in enumerate(keys) if k in FROM_KEYS), None)
+    out["to_idx"] = idx(fmap.get("toColumn")) if fmap.get("toColumn") else \
+        next((i for i, k in enumerate(keys) if k in TO_KEYS), None)
+    target = fmap.get("target") or ("table" if out["from_idx"] is not None else "header")
+    out["target"] = target
+    if target == "skip":
+        return out
+    if out["hole_idx"] is None:
+        out["error"] = ("NO_HOLE_COLUMN", "No HoleID column found")
+        return out
+    if target == "header":
+        defs = header_fields
+    else:
+        table = next((t for t in tables if t["id"] == target), None) if target != "table" else None
+        if table is None:
+            def score(t):
+                names = {norm(c["name"]) for c in t["columns"]}
+                return sum(1 for k in keys if k in names), t["rule_type"] == "interval"
+            cands = [t for t in tables if t["rule_type"] != "data"]
+            table = max(cands, key=score) if cands else None
+        if table is None:
+            out["error"] = ("NO_TABLE", "No matching table in this activity")
+            return out
+        out["table"], out["target"], defs = table, table["id"], table["columns"]
+    by_name = {norm(d["name"]): d for d in defs}
+    skip = {out["hole_idx"]} | ({out["from_idx"], out["to_idx"]} if target != "header" else set())
+    explicit = fmap.get("columns") or {}
+    for i, h in enumerate(head):
+        if i in skip:
+            continue
+        if h in explicit:
+            d = next((x for x in defs if x["id"] == explicit[h]), None)
+        else:
+            d = by_name.get(norm(h))
+        if d and d["type"] != "file":
+            out["colmap"][i] = d
+        else:
+            out["unmapped"].append(h)
+    return out
+
+
 def run_import(db: Session, job: dict, cfg: dict) -> None:
     p = loads(job["params"], {})
     user = db.one("SELECT * FROM users WHERE id = ?", [job["created_by"]])
@@ -191,43 +242,17 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
             problem(name, 1, "", "", "", "EMPTY", "File is empty")
             continue
         head = [h.strip() for h in rows[0]]
-        keys = [norm(h) for h in head]
-        hole_idx = next((i for i, k in enumerate(keys) if k in HOLE_KEYS), None)
-        if hole_idx is None:
-            problem(name, 1, "", "", "", "NO_HOLE_COLUMN", "No HoleID column found")
+        plan = plan_file(head, mapping.get(name, {}), header_fields, tables)
+        if plan["error"]:
+            problem(name, 1, "", "", "", plan["error"][0], plan["error"][1])
             continue
-        fmap = mapping.get(name, {})
-        from_idx = next((i for i, k in enumerate(keys) if k in FROM_KEYS), None)
-        to_idx = next((i for i, k in enumerate(keys) if k in TO_KEYS), None)
-        target = fmap.get("target")
-        if not target:
-            target = "table" if from_idx is not None else "header"
-        if target == "header":
-            defs = header_fields
-        else:
-            table = next((t for t in tables if t["id"] == target), None) if target != "table" else None
-            if table is None:
-                # auto-pick: table whose column names match best (then first of the right rule type)
-                def score(t):
-                    names = {norm(c["name"]) for c in t["columns"]}
-                    return sum(1 for k in keys if k in names), t["rule_type"] == "interval"
-                cands = [t for t in tables if t["rule_type"] != "data"]
-                table = max(cands, key=score) if cands else None
-            if table is None:
-                problem(name, 1, "", "", "", "NO_TABLE", "No matching table in this activity")
-                continue
-            defs = table["columns"]
-        by_name = {norm(d["name"]): d for d in defs}
-        colmap: dict[int, dict] = {}
-        for i, h in enumerate(head):
-            if i in (hole_idx, from_idx, to_idx) and target != "header" or i == hole_idx:
-                continue
-            want = (fmap.get("columns") or {}).get(h)
-            d = next((x for x in defs if x["id"] == want), None) if want else by_name.get(norm(h))
-            if d and d["type"] != "file":
-                colmap[i] = d
-            else:
-                warnings.append([name, 1, "", h, "", "UNMAPPED", "warning", f"Column {h} was not imported"])
+        if plan["target"] == "skip":
+            continue
+        target, table = plan["target"], plan["table"]
+        hole_idx, from_idx, to_idx, colmap = plan["hole_idx"], plan["from_idx"], plan["to_idx"], plan["colmap"]
+        for h in plan["unmapped"]:
+            warnings.append([name, 1, "", h, "", "UNMAPPED", "warning", f"Column {h} was not imported"])
+        seen_header: set[str] = set()
         for ln, r in enumerate(rows[1:], start=2):
             if not any(c.strip() for c in r):
                 continue
@@ -245,6 +270,9 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
                 if cv is not None:
                     vals[d["id"]] = cv
             if target == "header":
+                if hole in seen_header:
+                    problem(name, ln, hole, head[hole_idx], hole, "DUPLICATE_HOLE", f"Hole {hole} appears more than once")
+                seen_header.add(hole)
                 header_rows.setdefault(hole, {}).update(vals)
             else:
                 frm = r[from_idx].strip() if from_idx is not None else ""
@@ -282,6 +310,10 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
             db.insert("holes", h)
             created += 1
         else:
+            if p.get("existing") == "create_only":
+                raise JobError(f"Hole {number} already exists. Nothing was imported.",
+                               write_csv([log_head, ["", "", number, "", "", "EXISTS", "block",
+                                                     f"Hole {number} already exists"]]).decode("utf-8-sig"))
             if h["state"] != "active":
                 raise JobError(f"Hole {number} is {h['state']} and cannot be changed by import.",
                                write_csv([log_head, ["", "", number, "", "", "LOCKED", "block",
@@ -317,9 +349,9 @@ def _fmt_value(d: dict, v, date_format: str) -> str:
         return ""
     if d.get("type") == "checkbox":
         return "TRUE" if v else "FALSE"
-    if d.get("type") == "date" and date_format == "mdy" and isinstance(v, str) and len(v) == 10:
+    if d.get("type") == "date" and date_format in ("mdy", "dmy") and isinstance(v, str) and len(v) == 10:
         y, m, dd = v.split("-")
-        return f"{m}/{dd}/{y}"
+        return f"{m}/{dd}/{y}" if date_format == "mdy" else f"{dd}/{m}/{y}"
     return str(v)
 
 
@@ -337,31 +369,24 @@ def run_export(db: Session, job: dict, cfg: dict) -> None:
     by_activity: dict[str, list] = {}
     for h in holes:
         by_activity.setdefault(h["activity_id"], []).append(h)
+    tpl = p.get("template")
     zbuf = io.BytesIO()
     with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as z:
         for aid, hs in by_activity.items():
             b = activity_bundle(db, aid)
+            hs = sorted(hs, key=lambda x: x["hole_number"])
             aname = safe_name(b["activity"]["name"])
-            fields = [f for f in b["header"]["fields"]]
-            rows = [["Hole Number", "Status", "State"] + [f["name"] for f in fields]]
-            for h in sorted(hs, key=lambda x: x["hole_number"]):
-                hv = loads(h["header_values"], {})
-                rows.append([h["hole_number"], h["status"], h["state"]] +
-                            [_fmt_value(f, hv.get(f["id"]), date_format) for f in fields])
-            z.writestr(f"{aname} - {safe_name(b['header']['name'])}.csv", write_csv(rows, quoting))
-            for t in b["tables"]:
-                cols = t["columns"]
-                head = ["Hole Number"] + (["From", "To"] if t["rule_type"] == "interval" else
-                                          ["Depth"] if t["rule_type"] == "depth" else []) + [c["name"] for c in cols]
-                out = [head]
-                for h in sorted(hs, key=lambda x: x["hole_number"]):
-                    for r in rows_for(db, h["id"], t["id"]):
-                        rv = loads(r["vals"], {})
-                        depth = ([r["depth_from"] or "", r["depth_to"] or ""] if t["rule_type"] == "interval" else
-                                 [r["depth_from"] or ""] if t["rule_type"] == "depth" else [])
-                        out.append([h["hole_number"]] + depth + [_fmt_value(c, rv.get(c["id"]), date_format)
-                                                                  for c in cols])
-                z.writestr(f"{aname} - {safe_name(t['name'])}.csv", write_csv(out, quoting))
+            specs = (tpl or {}).get("files") or [{"name": f"{aname} - {b['header']['name'] or 'Header'}", "source": "header"}] + \
+                [{"name": f"{aname} - {t['name']}", "source": t["id"]} for t in b["tables"]]
+            for spec in specs:
+                body = _export_file(db, b, hs, spec, date_format)
+                if body is not None:
+                    z.writestr(f"{safe_name(spec['name'])}.csv", write_csv(body, quoting))
+            if (tpl or {}).get("includeFiles"):
+                for h in hs:
+                    for f in db.all("SELECT filename, data FROM files WHERE hole_id = ?", [h["id"]]):
+                        if f["data"] is not None:
+                            z.writestr(f"files/{safe_name(h['hole_number'])}/{safe_name(f['filename'])}", blob(f["data"]))
     data = zbuf.getvalue()
     fid = store_file(db, f"{safe_name(job['name'])}.zip", data, "application/zip", user["id"])
     expires = (datetime.now(timezone.utc) + timedelta(days=cfg.get("EXPORT_TTL_DAYS", 3))).isoformat(timespec="seconds")
@@ -369,6 +394,37 @@ def run_export(db: Session, job: dict, cfg: dict) -> None:
                                   "output_file_id": fid, "expires_at": expires,
                                   "error_summary": f"Exported {len(holes)} holes."})
     emit(db, user, "exported", f"Data export finished ({job['name']})", project_id=job["project_id"], job_id=job["id"])
+
+
+def _export_file(db: Session, b: dict, holes: list, spec: dict, date_format: str) -> list[list] | None:
+    """One CSV: header fields or one table, optionally restricted/ordered to spec['columns']."""
+    def pick(defs):
+        want = spec.get("columns") or []
+        if not want:
+            return defs
+        by = {d["id"]: d for d in defs}
+        return [by[c] for c in want if c in by]
+    if spec["source"] == "header":
+        fields = pick([f for f in b["header"]["fields"]])
+        rows = [["Hole Number", "Status", "State"] + [f["name"] for f in fields]]
+        for h in holes:
+            hv = loads(h["header_values"], {})
+            rows.append([h["hole_number"], h["status"], h["state"]] + [_fmt_value(f, hv.get(f["id"]), date_format) for f in fields])
+        return rows
+    t = next((x for x in b["tables"] if x["id"] == spec["source"]), None)
+    if t is None:
+        return None
+    cols = pick(t["columns"])
+    head = ["Hole Number"] + (["From", "To"] if t["rule_type"] == "interval" else
+                              ["Depth"] if t["rule_type"] == "depth" else []) + [c["name"] for c in cols]
+    out = [head]
+    for h in holes:
+        for r in rows_for(db, h["id"], t["id"]):
+            rv = loads(r["vals"], {})
+            depth = ([r["depth_from"] or "", r["depth_to"] or ""] if t["rule_type"] == "interval" else
+                     [r["depth_from"] or ""] if t["rule_type"] == "depth" else [])
+            out.append([h["hole_number"]] + depth + [_fmt_value(c, rv.get(c["id"]), date_format) for c in cols])
+    return out
 
 
 HANDLERS = {"import": run_import, "export": run_export}

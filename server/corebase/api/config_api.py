@@ -392,3 +392,26 @@ def delete_activity(aid: str):
         raise ApiError(409, "IN_USE", "This activity is used by a project and cannot be deleted.")
     g.db.execute("DELETE FROM activities WHERE id = ?", [aid])
     return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------- fields (library view)
+@bp.get("/config/fields")
+@admin_required
+def fields():
+    """Every field and column defined in headers and tables, with where it is used."""
+    lists = {l["id"]: l["name"] for l in g.db.all("SELECT id, name FROM lists")}
+    items = []
+    for h in g.db.all("SELECT * FROM headers ORDER BY name"):
+        for f in loads(h["fields"], []):
+            items.append({"id": f["id"], "name": f["name"], "type": f["type"], "required": bool(f.get("required")),
+                          "list": lists.get(f.get("list_id"), ""), "usedIn": {"type": "header", "id": h["id"], "name": h["name"]},
+                          "min": f.get("min"), "max": f.get("max")})
+    for t in g.db.all("SELECT * FROM table_defs ORDER BY name"):
+        for c in loads(t["columns"], []):
+            items.append({"id": c["id"], "name": c["name"], "type": c["type"], "required": bool(c.get("required")),
+                          "list": lists.get(c.get("list_id"), ""), "usedIn": {"type": "table", "id": t["id"], "name": t["name"]},
+                          "min": c.get("min"), "max": c.get("max")})
+    q = (request.args.get("q") or "").lower()
+    if q:
+        items = [i for i in items if q in i["name"].lower()]
+    return jsonify(items=sorted(items, key=lambda i: i["name"].lower()))

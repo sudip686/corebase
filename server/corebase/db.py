@@ -79,6 +79,11 @@ CREATE TABLE IF NOT EXISTS events (
   description TEXT NOT NULL, project_id TEXT, hole_id TEXT, target_path TEXT,
   job_id TEXT, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_events_created ON events (created_at);
+CREATE TABLE IF NOT EXISTS export_templates (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, code TEXT, description TEXT,
+  shared INTEGER NOT NULL DEFAULT 1, quoting TEXT NOT NULL DEFAULT 'minimal', date_format TEXT NOT NULL DEFAULT 'iso',
+  include_files INTEGER NOT NULL DEFAULT 0, files TEXT NOT NULL DEFAULT '[]', created_by TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY, author_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT,
   project_id TEXT, hole_id TEXT, visibility TEXT NOT NULL DEFAULT 'everyone',

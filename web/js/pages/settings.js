@@ -5,12 +5,13 @@ import { html, useState, useEffect, api, useLoad, Loading, ErrorBox, Icon, PageH
 const KINDS = {
   lists: { group: "Logging", label: "Lists", one: "List", api: "/config/lists" },
   tables: { group: "Logging", label: "Tables", one: "Table", api: "/config/tables" },
+  fields: { group: "Logging", label: "Fields", one: "Field", api: "/config/fields" },
   headers: { group: "Logging", label: "Headers", one: "Header", api: "/config/headers" },
   activities: { group: "Activities and Projects", label: "Activities", one: "Activity", api: "/config/activities" },
   projects: { group: "Activities and Projects", label: "Projects", one: "Project", api: "/projects?size=100" },
   users: { group: "Account", label: "Users", one: "User", api: "/users" },
 };
-const GROUP_TABS = { Logging: ["lists", "tables", "headers"], "Activities and Projects": ["activities", "projects"], Account: ["users"] };
+const GROUP_TABS = { Logging: ["lists", "tables", "fields", "headers"], "Activities and Projects": ["activities", "projects"], Account: ["users"] };
 const TYPES = [["text", "Text"], ["numeric", "Numeric"], ["checkbox", "Checkbox"], ["list", "List"], ["date", "Date"], ["file", "File"]];
 const RULES = { interval: "Interval", depth: "Depth", data: "Data" };
 
@@ -19,7 +20,7 @@ function Cards() {
     <div class="card-body"><div class="muted small">${desc}</div><div class="links small">${links.map(([l, h]) => (h ? html`<a href=${"#" + h}>${l}</a>` : html`<a class="muted" title="Planned" onClick=${() => toast(`${l} is planned for a later milestone.`)}>${l}</a>`))}</div></div></div>`;
   return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Site Settings" }]} title="Site Settings" />
     <div class="cards6">
-      ${card("Logging", "Configure lists, tables, fields and headers used to log drill holes.", [["Lists", "/configuration/lists"], ["Tables", "/configuration/tables"], ["Fields"], ["Headers", "/configuration/headers"]])}
+      ${card("Logging", "Configure lists, tables, fields and headers used to log drill holes.", [["Lists", "/configuration/lists"], ["Tables", "/configuration/tables"], ["Fields", "/configuration/fields"], ["Headers", "/configuration/headers"]])}
       ${card("Sampling", "Configure sample lists, dispatch fields and analysis workflows.", [["Sample Lists"], ["Dispatch Fields"], ["Dispatch Headers"], ["Analysis Workflows"]])}
       ${card("Validations and Workflows", "Custom validation rules and workflows.", [["Validations"]], true)}
       ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups"], ["Projects", "/configuration/projects"], ["Grids"]])}
@@ -40,9 +41,13 @@ function Collection({ kind }) {
   return html`<div class="page"><div class="page-body">
     <${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: k.group }]} title=${k.group} tabs=${tabs} />
     <div class="toolbar"><span class="muted small">${items.length} ${k.label}</span><span class="spacer"></span><${Search} value=${q} onInput=${setQ} />
-      <button class="btn primary" onClick=${() => (kind === "users" ? setNewUser(true) : navigate(`/configuration/${kind}/new`))}><${Icon} name="plus" />New</button></div>
+      ${kind !== "fields" && html`<button class="btn primary" onClick=${() => (kind === "users" ? setNewUser(true) : navigate(`/configuration/${kind}/new`))}><${Icon} name="plus" />New</button>`}</div>
     <div class="card">${loading && !data ? html`<${Loading} />` : error ? html`<${ErrorBox} error=${error} />` : !items.length ? html`<${Empty} title=${`No ${k.label} Matched Your Search.`} />` :
-      kind === "users" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("email", "Email")}<th>Type</th><th>Status</th>${th("createdOn", "Created On")}<th class="menu"></th></tr></thead>
+      kind === "fields" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("type", "Type")}<th>Required</th><th>List</th><th>Bounds</th><th>Used In</th></tr></thead>
+        <tbody>${sortBy(items, sort.key, sort.dir).map((f) => html`<tr><td>${f.name}</td><td>${TYPES.find(([t]) => t === f.type)?.[1] || f.type}</td><td>${f.required ? "Yes" : ""}</td><td>${f.list}</td>
+          <td class="muted">${f.min != null || f.max != null ? `${f.min ?? "…"} – ${f.max ?? "…"}` : ""}</td>
+          <td><a href=${`#/configuration/${f.usedIn.type === "header" ? "headers" : "tables"}/${f.usedIn.id}`}>${f.usedIn.type === "header" ? "Header" : "Table"}: ${f.usedIn.name}</a></td></tr>`)}</tbody></table>`
+      : kind === "users" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("email", "Email")}<th>Type</th><th>Status</th>${th("createdOn", "Created On")}<th class="menu"></th></tr></thead>
         <tbody>${sortBy(items, sort.key, sort.dir).map((u) => html`<tr class=${focus === u.id ? "sel" : ""} onClick=${() => setFocus(u.id)}><td><a onClick=${() => open(u)}>${u.name}</a> ${u.isAdmin && html`<span class="badge admin">ADMIN</span>`}</td>
           <td>${u.email}</td><td>${{ user: "User", reviewer: "Reviewer", cross_shifter: "Cross-shifter" }[u.userType]}</td><td>${u.active ? "Active" : html`<span class="badge">INACTIVE</span>`}</td><td>${fmtDate(u.createdOn)}</td>
           <td class="menu"><${Menu} items=${[{ label: "Edit", icon: "edit", onClick: () => open(u) }]} /></td></tr>`)}</tbody></table>`
@@ -271,6 +276,6 @@ export function SettingsRouter({ path }) {
   const kind = parts[1], id = parts[2];
   if (!kind) return html`<${Cards} />`;
   if (!KINDS[kind]) return html`<div class="page-body"><${Empty} icon="alert" title="Page not found" /></div>`;
-  if (id) { const E = EDITORS[kind]; return html`<${E} key=${kind + id} id=${id} />`; }
+  if (id && EDITORS[kind]) { const E = EDITORS[kind]; return html`<${E} key=${kind + id} id=${id} />`; }
   return html`<${Collection} key=${kind} kind=${kind} />`;
 }

@@ -1,13 +1,6 @@
 // Export Templates (empty, M1), Reporting (placeholders, M3), Account, Not found.
 import { html, useState, api, Icon, PageHead, Empty, Field, Pager, Search, toast, toastError } from "../lib.js";
 
-export function ExportTemplatesPage() {
-  return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Export" }]} title="Export" tabs=${[{ label: "Export Templates", href: "/data/export-templates", active: true }]} />
-    <div class="toolbar"><${Pager} page=${1} size=${20} total=${0} onPage=${() => {}} onSize=${() => {}} /><span class="spacer"></span><${Search} value="" onInput=${() => {}} />
-      <button class="btn primary" disabled title="Export templates are planned for M2"><${Icon} name="plus" />New</button></div>
-    <div class="card"><${Empty} icon="file" title="No Export Templates Matched Your Search." text="Use Export on the Drill Holes page for the default CSV export. Custom templates are planned for M2." /></div></div>`;
-}
-
 const CHARTS = { Accuracy: ["Z-Score", "Standard Control"], Precision: ["Duplicate Scatterplot"], Contamination: ["Blank Control"] };
 export function ReportingPage({ tab }) {
   return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Reporting" }, { label: tab === "custom" ? "Custom Reports" : "QAQC Charts" }]} title="Reporting"

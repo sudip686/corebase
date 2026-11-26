@@ -18,14 +18,25 @@ export function exportHoles(projectId, holeIds, opts) {
     .then((j) => watchJob(j, "Export"), toastError);
 }
 
-export function ExportOptions({ count, onClose, onExport }) {
-  const [quoting, setQuoting] = useState("minimal"); const [dateFormat, setDateFormat] = useState("iso");
+export const DATE_FORMATS = { iso: "YYYY-MM-DD", dmy: "DD/MM/YYYY", mdy: "MM/DD/YYYY" };
+export function datePreview(f) {
+  const d = new Date(); const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), dd = String(d.getDate()).padStart(2, "0");
+  return f === "dmy" ? `${dd}/${m}/${y}` : f === "mdy" ? `${m}/${dd}/${y}` : `${y}-${m}-${dd}`;
+}
+
+export function ExportOptions({ count, projectId, onClose, onExport }) {
+  const [quoting, setQuoting] = useState("minimal"); const [dateFormat, setDateFormat] = useState("iso"); const [templateId, setT] = useState("");
+  const tpls = useLoad(() => (projectId ? api.get(`/export-templates?projectId=${projectId}&size=100`) : Promise.resolve({ items: [] })), [projectId]);
+  const t = (tpls.data?.items || []).find((x) => x.id === templateId);
   return html`<${Modal} title="Export Options" icon="download" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button>
-    <button class="btn primary" onClick=${() => { onExport({ quoting, dateFormat }); onClose(); }}>Export</button>`}>
+    <button class="btn primary" onClick=${() => { onExport(templateId ? { templateId } : { quoting, dateFormat }); onClose(); }}>Export</button>`}>
     <div class="muted">${count} drill hole${count === 1 ? "" : "s"} will be exported as CSV files in a ZIP.</div>
+    <${Field} label="Export Template"><select value=${templateId} onChange=${(e) => setT(e.target.value)}><option value="">Default (all tables, all columns)</option>
+      ${(tpls.data?.items || []).map((x) => html`<option value=${x.id}>${x.name}</option>`)}</select></${Field}>
+    ${t ? html`<div class="small muted">${t.files.length} file(s) · quoting: ${t.quoting === "all" ? "All values" : "Only when needed"} · dates: ${DATE_FORMATS[t.dateFormat]}${t.includeFiles ? " · includes files" : ""}</div>` : html`
     <${Field} label="CSV quoting"><select value=${quoting} onChange=${(e) => setQuoting(e.target.value)}><option value="minimal">Only when needed</option><option value="all">All values</option></select></${Field}>
-    <${Field} label="Date Format"><select value=${dateFormat} onChange=${(e) => setDateFormat(e.target.value)}><option value="iso">yyyy-MM-dd</option><option value="mdy">MM/dd/yyyy</option></select>
-      <span class="small muted">Preview: ${dateFormat === "iso" ? new Date().toISOString().slice(0, 10) : new Date().toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", year: "numeric" })}</span></${Field}>
+    <${Field} label="Date Format"><select value=${dateFormat} onChange=${(e) => setDateFormat(e.target.value)}>${Object.entries(DATE_FORMATS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select>
+      <span class="small muted">Preview: ${datePreview(dateFormat)}</span></${Field}>`}
     <div class="small muted">Download links expire after 3 days.</div>
   </${Modal}>`;
 }
@@ -76,16 +87,47 @@ function CreateHole({ project, onClose }) {
   </${Modal}>`;
 }
 
+function MappingStep({ preview, mapping, setMapping }) {
+  const opts = (fields, cur) => html`<option value="">Do not import</option>${fields.map((f) => html`<option value=${f.id} selected=${f.id === cur}>${f.name}${f.required ? " *" : ""}</option>`)}`;
+  return html`<div style="display:flex;flex-direction:column;gap:14px">${preview.files.map((f) => {
+    const m = mapping[f.name] || {}; const set = (patch) => setMapping({ ...mapping, [f.name]: { ...m, ...patch } });
+    const target = preview.targets.find((t) => t.id === m.target);
+    const isInterval = target && target.kind === "interval", isDepth = target && target.kind === "depth";
+    const special = new Set([m.holeColumn, ...(isInterval ? [m.fromColumn, m.toColumn] : isDepth ? [m.fromColumn] : [])]);
+    const col = (label, key) => html`<${Field} label=${label} required><select value=${m[key] || ""} onChange=${(e) => set({ [key]: e.target.value })}>
+      <option value="">Choose…</option>${f.columns.map((c) => html`<option value=${c}>${c}</option>`)}</select></${Field}>`;
+    return html`<div class="section-block"><div class="row"><${Icon} name="file" /><b>${f.name}</b><span class="small muted">${f.rowCount} rows</span><span class="spacer"></span>
+      <select aria-label=${"Target for " + f.name} value=${m.target} onChange=${(e) => set({ target: e.target.value })}>
+        <option value="skip">Skip this file</option>${preview.targets.map((t) => html`<option value=${t.id}>${t.kind === "header" ? "Header: " : "Table: "}${t.name}</option>`)}</select></div>
+      ${f.error && html`<div class="errbox" style="margin-top:6px">${f.error}</div>`}
+      ${m.target !== "skip" && target && html`<div class="row" style="margin-top:8px;gap:12px">${col("HoleID column", "holeColumn")}${isInterval && col("From column", "fromColumn")}${isInterval && col("To column", "toColumn")}${isDepth && col("Depth column", "fromColumn")}</div>
+        <table class="deflist" style="margin-top:8px"><thead><tr><th>CSV column</th><th>Sample</th><th>Import into</th></tr></thead><tbody>
+          ${f.columns.filter((c) => !special.has(c)).map((c) => html`<tr><td>${c}</td><td class="muted small">${f.sample[0]?.[f.columns.indexOf(c)] ?? ""}</td>
+            <td><select aria-label=${"Map " + c} onChange=${(e) => set({ columns: { ...(m.columns || {}), [c]: e.target.value } })}>${opts(target.fields, (m.columns || {})[c])}</select></td></tr>`)}</tbody></table>`}
+    </div>`; })}</div>`;
+}
+
 function ImportDialog({ project, onClose, onDone }) {
   const [files, setFiles] = useState([]); const [over, setOver] = useState(false); const [activityId, setA] = useState(project.activities[0]?.id || "");
+  const [step, setStep] = useState(1); const [preview, setPreview] = useState(null); const [mapping, setMapping] = useState({});
+  const [existing, setExisting] = useState("update"); const [busy, setBusy] = useState(false);
   const input = useRef();
   const add = (list) => setFiles((f) => [...f, ...[...list].filter((x) => x.name.toLowerCase().endsWith(".csv"))]);
+  const form = () => { const fd = new FormData(); fd.append("activityId", activityId); files.forEach((f) => fd.append("files", f)); return fd; };
+  const next = async () => {
+    setBusy(true);
+    try { const p = await api.post(`/projects/${project.id}/imports/preview`, form()); setPreview(p); setMapping(Object.fromEntries(p.files.map((f) => [f.name, f.mapping || { target: "skip" }]))); setStep(2); }
+    catch (e) { toastError(e); } finally { setBusy(false); }
+  };
   const go = async () => {
-    const fd = new FormData(); fd.append("activityId", activityId); files.forEach((f) => fd.append("files", f));
+    const fd = form(); fd.append("mapping", JSON.stringify(mapping)); fd.append("existing", existing);
     try { const j = await api.post(`/projects/${project.id}/imports`, fd, { headers: { "Idempotency-Key": crypto.randomUUID() } }); onClose(); await watchJob(j, "Import"); onDone(); }
     catch (e) { toastError(e); }
   };
-  return html`<${Modal} title="Import" icon="upload" wide onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!files.length || !activityId} onClick=${go}>Import</button>`}>
+  const footer = step === 1 ? html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!files.length || !activityId || busy} onClick=${next}>Next</button>`
+    : html`<button class="btn text" onClick=${() => setStep(1)}>Back</button><button class="btn primary" onClick=${go}>Import</button>`;
+  return html`<${Modal} title="Import" icon="upload" wide onClose=${onClose} footer=${footer}>
+    ${step === 1 ? html`
     <div class="row"><${Field} label="Type"><select disabled><option>Drill hole</option></select></${Field}>
       <${Field} label="Project"><select disabled><option>${project.name}</option></select></${Field}>
       <${Field} label="Activity" required><select value=${activityId} onChange=${(e) => setA(e.target.value)}>${project.activities.map((a) => html`<option value=${a.id}>${a.name}</option>`)}</select></${Field}></div>
@@ -95,7 +137,10 @@ function ImportDialog({ project, onClose, onDone }) {
       <input ref=${input} type="file" accept=".csv" multiple hidden onChange=${(e) => add(e.target.files)} /></div>
     ${files.length > 0 && html`<div>${files.map((f, i) => html`<div class="row small"><${Icon} name="file" />${f.name}<span class="muted">${(f.size / 1024).toFixed(1)} KB</span>
       <button class="iconbtn" aria-label="Remove" onClick=${() => setFiles(files.filter((_, j) => j !== i))}><${Icon} name="x" size="14" /></button></div>`)}</div>`}
-    <div class="small muted">Header file: <code>HoleID</code> + header field names. Interval file: <code>HoleID, From, To</code> + column names. Columns are matched by name; nothing is imported if any row has an error — download the log from Events → Jobs.</div>
+    <div class="small muted">Next you can check how each file and column is matched. Nothing is imported if any row has an error — download the log from Events → Jobs.</div>`
+    : html`<${MappingStep} preview=${preview} mapping=${mapping} setMapping=${setMapping} />
+      <${Field} label="Existing drill holes"><select value=${existing} onChange=${(e) => setExisting(e.target.value)}>
+        <option value="update">Update them (header values merged, table rows replaced)</option><option value="create_only">Stop the import if a hole already exists</option></select></${Field}>`}
   </${Modal}>`;
 }
 
@@ -183,7 +228,7 @@ export function DrillHolesPage({ projectId, user }) {
   ${modal?.type === "state" && html`<${ChangeState} holes=${modal.holes} onClose=${() => setModal(null)} onDone=${reload} />`}
   ${modal?.type === "clone" && html`<${CloneLoader} hole=${modal.hole} onClose=${() => setModal(null)} onDone=${(h) => navigate(`/holes/${h.id}`)} />`}
   ${modal?.type === "rename" && html`<${RenameHole} hole=${modal.hole} onClose=${() => setModal(null)} onDone=${reload} />`}
-  ${modal?.type === "export" && html`<${ExportOptions} count=${modal.holes.length} onClose=${() => setModal(null)} onExport=${(o) => exportHoles(projectId, modal.holes.map((h) => h.id), o)} />`}
+  ${modal?.type === "export" && html`<${ExportOptions} projectId=${projectId} count=${modal.holes.length} onClose=${() => setModal(null)} onExport=${(o) => exportHoles(projectId, modal.holes.map((h) => h.id), o)} />`}
   ${modal?.type === "delete" && html`<${TypedDelete} title="Delete Drill Hole" what="drill hole" name=${modal.hole.holeNumber} onClose=${() => setModal(null)}
     onConfirm=${() => api.del(`/holes/${modal.hole.id}?confirm=${encodeURIComponent(modal.hole.holeNumber)}`).then(() => { toast(`Deleted ${modal.hole.holeNumber}`); reload(); })} />`}
   </div>`;

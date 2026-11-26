@@ -208,3 +208,13 @@ def set_members(pid: str):
             emit(g.db, g.user, "project.member_added", f"Added {who} to {p['name']}", project_id=pid,
                  target_path=p["name"])
     return jsonify(project_dict(require_project(pid), full=True))
+
+
+@bp.get("/projects/<pid>/schema")
+@login_required
+def project_schema(pid: str):
+    """Header fields and tables of every activity in the project (for export templates, mapping)."""
+    from ..services import activity_bundle
+    require_project(pid)
+    return jsonify(activities=[activity_bundle(g.db, pa["activity_id"]) for pa in
+                               g.db.all("SELECT activity_id FROM project_activities WHERE project_id = ?", [pid])])
