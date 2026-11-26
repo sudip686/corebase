@@ -439,8 +439,9 @@ def _export_file(db: Session, b: dict, holes: list, spec: dict, date_format: str
     if spec["source"] == "header":
         fields = pick([f for f in b["header"]["fields"]])
         rows = [["Hole Number", "Status", "State"] + [f["name"] for f in fields]]
+        from .services import computed_header
         for h in holes:
-            hv = loads(h["header_values"], {})
+            hv = computed_header(db, h, b["header"])[0]
             rows.append([h["hole_number"], h["status"], h["state"]] + [_fmt_value(f, hv.get(f["id"]), date_format) for f in fields])
         return rows
     if spec["source"] == "coordinates":
@@ -458,8 +459,10 @@ def _export_file(db: Session, b: dict, holes: list, spec: dict, date_format: str
                               ["Depth"] if t["rule_type"] == "depth" else []) + [c["name"] for c in cols]
     out = [head]
     for h in holes:
+        from .services import evaluate_table
+        calc = {x.id: x.vals for x in evaluate_table(db, h["id"], t)[0]}
         for r in rows_for(db, h["id"], t["id"]):
-            rv = loads(r["vals"], {})
+            rv = calc.get(r["id"], loads(r["vals"], {}))
             depth = ([r["depth_from"] or "", r["depth_to"] or ""] if t["rule_type"] == "interval" else
                      [r["depth_from"] or ""] if t["rule_type"] == "depth" else [])
             out.append([h["hole_number"]] + depth + [_fmt_value(c, rv.get(c["id"]), date_format) for c in cols])

@@ -115,6 +115,8 @@ def get_hole(hid: str):
     co = coords_of(g.db, hid)
     out.update(coordinates=co, coordinateIssues=check_coords(co["grid"] if co else None, *(co[k] if co else None for k in ("x", "y", "z")))
                if co else [])
+    from ..services import computed_header
+    out["headerValues"] = computed_header(g.db, hole, bundle["header"])[0]
     out.update(projectName=project["name"], role=project["_role"], bundle=bundle,
                headerIssues=[i.as_dict() for i in header_issues(g.db, hole, bundle["header"])],
                files={f["field_id"]: {"id": f["id"], "filename": f["filename"], "size": f["size"]}
@@ -145,7 +147,7 @@ def save_header(hid: str):
     before = loads(hole["header_values"], {})
     vals = dict(before)
     for fid, v in (d.get("values") or {}).items():
-        if fid not in defs or defs[fid].get("read_only") or defs[fid]["type"] == "file":
+        if fid not in defs or defs[fid].get("read_only") or defs[fid].get("formula") or defs[fid]["type"] == "file":
             continue
         cv = V.coerce_value(defs[fid], v)
         if cv is None:
@@ -157,8 +159,10 @@ def save_header(hid: str):
     g.db.update("holes", hid, upd)
     history(g.db, g.user, "hole", hid, before, vals)
     hole.update(upd)
-    issues = V.validate_header(header["fields"], vals, list_values_map(g.db))
-    return jsonify(hole=serialize_hole(g.db, hole, header=header), headerIssues=[i.as_dict() for i in issues])
+    from ..services import computed_header
+    out = serialize_hole(g.db, hole, header=header)
+    out["headerValues"] = computed_header(g.db, hole, header)[0]
+    return jsonify(hole=out, headerIssues=[i.as_dict() for i in header_issues(g.db, hole, header)])
 
 
 @bp.post("/holes/<hid>/status")
@@ -170,7 +174,7 @@ def set_status(hid: str):
     if status not in STATUSES:
         raise ApiError(422, "INVALID", "Unknown status.")
     if status == "in_progress":
-        issues = header_issues(g.db, hole)
+        issues = [i for i in header_issues(g.db, hole) if i.severity != V.WARNING]
         if issues:
             raise ApiError(422, "HEADER_INCOMPLETE",
                            "Complete the required header fields before moving to In Progress.",

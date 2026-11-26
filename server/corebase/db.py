@@ -119,6 +119,10 @@ CREATE TABLE IF NOT EXISTS results (
   analyte_id TEXT NOT NULL, raw TEXT, value TEXT, status TEXT NOT NULL, reason TEXT, current INTEGER NOT NULL DEFAULT 1,
   released INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS ix_results_dispatch ON results (dispatch_id);
+CREATE TABLE IF NOT EXISTS validation_rules (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, scope TEXT NOT NULL, target_id TEXT NOT NULL,
+  formula TEXT NOT NULL, severity TEXT NOT NULL, message TEXT, field TEXT, active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY, author_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT,
   project_id TEXT, hole_id TEXT, visibility TEXT NOT NULL DEFAULT 'everyone',

@@ -15,7 +15,7 @@ function HeaderField({ def, value, issues, lists, disabled, onCommit, file, hole
   useEffect(() => { if (!focused.current) setLocal(value ?? ""); }, [value]);
   const err = issues.map((i) => i.message).join(" · ");
   const commit = (v) => { focused.current = false; if ((v ?? "") !== (value ?? "")) onCommit(def.id, v); };
-  const common = { disabled: disabled || def.read_only, "aria-label": def.name, onFocus: () => { focused.current = true; } };
+  const common = { disabled: disabled || def.read_only || !!def.formula, title: def.formula ? `Calculated: ${def.formula}` : undefined, "aria-label": def.name, onFocus: () => { focused.current = true; } };
   let input;
   if (def.type === "list") {
     const opts = (lists[def.list_id] || []).filter((o) => o.active || o.value === value);
@@ -165,10 +165,10 @@ function TableGrid({ hole, table, editable, onState, state, onContext }) {
           valueGetter: (p) => { const f = parseFloat(p.data.from), t = parseFloat(p.data.to); return isFinite(f) && isFinite(t) ? +(t - f).toFixed(6) : ""; } });
     } else if (depth) fixed.push(depthCol("from", "Depth"));
     const cols = table.columns.map((c) => {
-      const d = { headerName: c.name + (c.required ? " *" : ""), colId: c.id, editable: editable && !c.read_only, minWidth: 130, flex: 1,
+      const d = { headerName: c.name + (c.required ? " *" : ""), colId: c.id, editable: editable && !c.read_only && !c.formula, minWidth: 130, flex: 1,
         valueGetter: (p) => p.data.values?.[c.id] ?? (c.type === "checkbox" ? false : ""),
         valueSetter: (p) => { p.data.values = { ...(p.data.values || {}), [c.id]: p.newValue }; return true; },
-        cellClassRules: { "cell-error": issueClass(c.id, "error"), "cell-warning": issueClass(c.id, "warning"), "cell-ro": () => !!c.read_only }, tooltipValueGetter: tip(c.id) };
+        cellClassRules: { "cell-error": issueClass(c.id, "error"), "cell-warning": issueClass(c.id, "warning"), "cell-ro": () => !!c.read_only || !!c.formula }, tooltipValueGetter: tip(c.id) };
       if (c.type === "list") {
         const opts = (lists[c.list_id] || []).filter((o) => o.active);
         Object.assign(d, { cellEditor: "agSelectCellEditor", cellEditorParams: { values: ["", ...opts.map((o) => o.value)] },
@@ -306,7 +306,7 @@ export function HolePage({ holeId, sheet }) {
   const tableEditable = headerEditable && hole.status === "in_progress";
   const reason = !canWrite ? "You have read-only access to this project." : !active ? `This hole is ${STATE[hole.state]} and is read-only.`
     : hole.status !== "in_progress" ? "Set the Status to In Progress to edit tables." : !editMode ? "Turn on edit mode to make changes." : "";
-  const headerOk = !(hole.headerIssues || []).length;
+  const headerOk = !(hole.headerIssues || []).filter((i) => i.severity !== "warning").length;
   const setStatus = (s) => api.post(`/holes/${hole.id}/status`, { status: s }).then((h) => { ld.setData({ ...hole, ...h }); toast(`Status changed to ${STATUS[s]}`); }, toastError);
   const project = { id: hole.projectId, name: hole.projectName };
   return html`<div class="page"><div class="page-body">

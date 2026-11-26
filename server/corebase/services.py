@@ -99,11 +99,33 @@ def hole_path(db: Session, hole: dict) -> str:
 
 
 # ---------------------------------------------------------------- holes
-def header_issues(db: Session, hole: dict, header: dict | None = None) -> list[V.Issue]:
+def rules_for(db: Session, scope: str, target_id: str | None) -> list[dict]:
+    if not target_id:
+        return []
+    return db.all("SELECT * FROM validation_rules WHERE scope = ? AND target_id = ? AND active = 1 ORDER BY name",
+                  [scope, target_id])
+
+
+def _hole_header(db: Session, hole: dict, header: dict | None) -> dict:
     if header is None:
         a = db.one("SELECT header_id FROM activities WHERE id = ?", [hole["activity_id"]])
-        header = header_def(db, a["header_id"] if a else None) or {"fields": []}
-    return V.validate_header(header["fields"], loads(hole["header_values"], {}), list_values_map(db))
+        header = header_def(db, a["header_id"] if a else None) or {"id": None, "fields": []}
+    return header
+
+
+def computed_header(db: Session, hole: dict, header: dict | None = None) -> tuple[dict, list[V.Issue], dict]:
+    """Header values with calculated fields, rule issues, and values by field name."""
+    from .domain.rules import apply_header
+    header = _hole_header(db, hole, header)
+    vals, rule_issues = apply_header(header["fields"], loads(hole["header_values"], {}), rules_for(db, "header", header.get("id")))
+    named = {f["name"]: vals.get(f["id"]) for f in header["fields"]}
+    return vals, rule_issues, named
+
+
+def header_issues(db: Session, hole: dict, header: dict | None = None) -> list[V.Issue]:
+    header = _hole_header(db, hole, header)
+    vals, rule_issues, _ = computed_header(db, hole, header)
+    return V.validate_header(header["fields"], vals, list_values_map(db)) + rule_issues
 
 
 def user_name(db: Session, user_id: str | None) -> str:
@@ -154,14 +176,28 @@ def rows_for(db: Session, hole_id: str, table_id: str) -> list[dict]:
     return rows
 
 
+def evaluate_table(db: Session, hole_id: str, table: dict, rows: list[dict] | None = None):
+    """Rows (with calculated columns) and all issues: built-in rules + custom validation rules."""
+    from .domain.rules import apply_table
+    rows = rows if rows is not None else rows_for(db, hole_id, table["id"])
+    hole = db.one("SELECT * FROM holes WHERE id = ?", [hole_id])
+    _, _, named = computed_header(db, hole) if hole else ({}, [], {})
+    rin = [V.RowIn(r["id"], r["depth_from"], r["depth_to"], loads(r["vals"], {})) for r in rows]
+    rin, rule_issues = apply_table(table, rin, named, rules_for(db, "table", table["id"]))
+    issues = V.validate_rows(table, rin, list_values_map(db))
+    for rid, lst in rule_issues.items():
+        issues.setdefault(rid, []).extend(lst)
+    return rin, issues
+
+
 def table_state(db: Session, hole_id: str, table: dict) -> dict:
     rows = rows_for(db, hole_id, table["id"])
-    rin = [V.RowIn(r["id"], r["depth_from"], r["depth_to"], loads(r["vals"], {})) for r in rows]
-    issues = V.validate_rows(table, rin, list_values_map(db))
+    rin, issues = evaluate_table(db, hole_id, table, rows)
+    calc = {r.id: r.vals for r in rin}
     out_rows = []
     for r in rows:
         out_rows.append({"id": r["id"], "from": r["depth_from"] or "", "to": r["depth_to"] or "",
-                         "values": loads(r["vals"], {}), "version": r["version"],
+                         "values": calc[r["id"]], "version": r["version"],
                          "issues": [i.as_dict() for i in issues.get(r["id"], [])],
                          "createdBy": user_name(db, r["created_by"]), "createdOn": r["created_at"],
                          "modifiedBy": user_name(db, r["updated_by"]), "modifiedOn": r["updated_at"]})

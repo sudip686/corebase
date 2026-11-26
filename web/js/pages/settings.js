@@ -1,5 +1,6 @@
 // SCR-50 Site Settings + library collections and builders (Lists, Tables, Headers, Activities, Projects, Users).
 import { SamplingSettings } from "./sampling.js";
+import { ValidationsList, ValidationEditor } from "./validations.js";
 import { html, useState, useEffect, api, useLoad, Loading, ErrorBox, Icon, PageHead, Empty, Menu, Modal, Field, Search, Section, Panel,
   TypedDelete, fmtDate, navigate, toast, toastError, useSort, sortBy } from "../lib.js";
 
@@ -24,7 +25,7 @@ function Cards() {
     <div class="cards6">
       ${card("Logging", "Configure lists, tables, fields and headers used to log drill holes.", [["Lists", "/configuration/lists"], ["Tables", "/configuration/tables"], ["Fields", "/configuration/fields"], ["Headers", "/configuration/headers"]])}
       ${card("Sampling", "Configure sample lists, dispatch fields and analysis workflows.", [["Sample Lists", "/configuration/sampling?tab=analytes"], ["Lab Services", "/configuration/sampling?tab=services"], ["Reference Material", "/configuration/sampling?tab=crms"], ["Analysis Workflows", "/configuration/sampling?tab=workflows"]])}
-      ${card("Validations and Workflows", "Custom validation rules and workflows.", [["Validations"]], true)}
+      ${card("Validations and Workflows", "Formula rules that check header fields and table rows.", [["Validations", "/configuration/validations"]])}
       ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups"], ["Projects", "/configuration/projects"], ["Grids", "/configuration/grids"]])}
       ${card("Integrations", "Connect CoreBase to other systems.", [["API (planned)"]])}
       ${card("Account", "Manage users and categories.", [["Users", "/configuration/users"], ["Categories"], ["Tech Previews"]])}
@@ -111,7 +112,7 @@ function DefsEditor({ defs, onChange, lists, kind }) {
   const upd = (i, patch) => onChange(defs.map((d, j) => (j === i ? { ...d, ...patch } : d)));
   const move = (i, dir) => { const a = [...defs]; const j = i + dir; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; onChange(a); };
   const types = kind === "column" ? TYPES.filter(([t]) => t !== "file") : TYPES;
-  return html`<table class="deflist"><thead><tr><th></th><th>Name *</th><th>Type</th><th>Req.</th><th>List</th><th>Min</th><th>Max</th>${kind === "field" && html`<th>Section</th>`}<th></th></tr></thead>
+  return html`<table class="deflist"><thead><tr><th></th><th>Name *</th><th>Type</th><th>Req.</th><th>List</th><th>Min</th><th>Max</th>${kind === "field" && html`<th>Section</th>`}<th title="Calculated value, e.g. {Thickness} * 2">Formula</th><th></th></tr></thead>
     <tbody>${defs.map((d, i) => html`<tr>
       <td><button class="iconbtn" aria-label="Move up" onClick=${() => move(i, -1)}>▲</button><button class="iconbtn" aria-label="Move down" onClick=${() => move(i, 1)}>▼</button></td>
       <td><input type="text" aria-label="Name" value=${d.name} onInput=${(e) => upd(i, { name: e.target.value })} /></td>
@@ -121,6 +122,7 @@ function DefsEditor({ defs, onChange, lists, kind }) {
       <td>${d.type === "numeric" ? html`<input class="n" aria-label="Min" value=${d.min ?? ""} onInput=${(e) => upd(i, { min: e.target.value })} />` : ""}</td>
       <td>${d.type === "numeric" ? html`<input class="n" aria-label="Max" value=${d.max ?? ""} onInput=${(e) => upd(i, { max: e.target.value })} />` : ""}</td>
       ${kind === "field" && html`<td><input type="text" aria-label="Section" value=${d.section || ""} onInput=${(e) => upd(i, { section: e.target.value })} /></td>`}
+      <td><input type="text" aria-label="Formula" placeholder="—" value=${d.formula || ""} onInput=${(e) => upd(i, { formula: e.target.value })} /></td>
       <td><button class="iconbtn" aria-label="Remove" onClick=${() => onChange(defs.filter((_, j) => j !== i))}><${Icon} name="trash" /></button></td></tr>`)}</tbody></table>
     <div><button class="btn text" onClick=${() => onChange([...defs, { name: "", type: "text", required: false }])}><${Icon} name="plus" />Add New ${kind === "field" ? "Field" : "Column"}</button></div>`;
 }
@@ -294,6 +296,7 @@ export function SettingsRouter({ path, query = {} }) {
   const kind = parts[1], id = parts[2];
   if (!kind) return html`<${Cards} />`;
   if (kind === "sampling") return html`<${SamplingSettings} tab=${query.tab || "analytes"} />`;
+  if (kind === "validations") return id ? html`<${ValidationEditor} key=${id} id=${id} />` : html`<${ValidationsList} />`;
   if (!KINDS[kind]) return html`<div class="page-body"><${Empty} icon="alert" title="Page not found" /></div>`;
   if (id && EDITORS[kind]) { const E = EDITORS[kind]; return html`<${E} key=${kind + id} id=${id} />`; }
   return html`<${Collection} key=${kind} kind=${kind} />`;

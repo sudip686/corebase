@@ -173,6 +173,8 @@ await check(`/configuration/users/${users[0].id}`, ["Administrator", "Set Passwo
 for (const t of ["analytes", "services", "crms", "workflows"]) await check(`/configuration/sampling?tab=${t}`, ["Sampling", "New"]);
 await check("/configuration/sampling?tab=crms", ["Certified Results"], ["New"]);
 for (const t of ["samples", "results", "certificates"]) await check(`/dispatches/${disp.id}?tab=${t}`, [disp.number]);
+await check("/configuration/validations", ["Validations and Workflows", "Validations"]);
+await check("/configuration/validations/new", ["Formula (true when the data is valid)", "Inputs", "Functions", "Severity"]);
 await check("/nope", ["Page not found"]);
 await check(`/projects/${proj.id}/drillhole`, ["Delete Drill Hole", "to confirm"], ["More actions", "Delete"]);
 await check(`/projects/${proj.id}/drillhole`, ["Export Options", "Date Format"], ["More actions", "Export"]);

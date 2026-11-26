@@ -27,7 +27,7 @@ def _gate(hole: dict) -> None:
 
 
 def _clean_vals(table: dict, raw: dict) -> dict:
-    defs = {c["id"]: c for c in table["columns"]}
+    defs = {c["id"]: c for c in table["columns"] if not c.get("formula") and not c.get("read_only")}
     out = {}
     for cid, v in (raw or {}).items():
         if cid in defs:
@@ -101,10 +101,9 @@ def batch(hid: str, tid: str):
         touched.append(rid)
     if table["special_type"] == "samples" and touched:
         _check_sample_ids(hole, table, touched)
-    if table["overlap_policy"] == "reject" and touched:
-        rows = rows_for(g.db, hid, tid)
-        issues = V.validate_rows(table, [V.RowIn(r["id"], r["depth_from"], r["depth_to"], loads(r["vals"], {}))
-                                         for r in rows], list_values_map(g.db))
+    if touched:
+        from ..services import evaluate_table
+        _, issues = evaluate_table(g.db, hid, table)
         blocks = [i.as_dict() | {"rowId": rid} for rid in touched for i in issues.get(rid, [])
                   if i.severity == V.BLOCK]
         if blocks:

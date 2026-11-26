@@ -39,6 +39,13 @@ def _clean_defs(items: list, allowed: set[str], kind: str) -> list[dict]:
             d["list_id"] = raw["list_id"]
         if raw.get("read_only"):
             d["read_only"] = True
+        if str(raw.get("formula") or "").strip():
+            from ..domain import formula as F
+            try:
+                F.compile_formula(raw["formula"])
+            except F.FormulaError as e:
+                raise ApiError(422, "INVALID_FORMULA", f"Formula for {name}: {e}") from None
+            d["formula"] = str(raw["formula"]).strip()
         if kind == "field":
             d["section"] = str(raw.get("section", "") or "")
         out.append(d)
@@ -415,3 +422,107 @@ def fields():
     if q:
         items = [i for i in items if q in i["name"].lower()]
     return jsonify(items=sorted(items, key=lambda i: i["name"].lower()))
+
+
+
+# ---------------------------------------------------------------- validation rules
+def _rule_target(scope: str, target_id: str) -> tuple[dict, set[str], list[dict]]:
+    from ..domain.rules import input_names_for_table
+    if scope == "table":
+        t = g.db.one("SELECT * FROM table_defs WHERE id = ?", [target_id])
+        if not t:
+            raise ApiError(422, "INVALID", "Choose a table.")
+        st = serialize_table(t)
+        return st, input_names_for_table(st), st["columns"]
+    if scope == "header":
+        h = header_def(g.db, target_id)
+        if not h:
+            raise ApiError(422, "INVALID", "Choose a header.")
+        return h, {f["name"] for f in h["fields"]}, h["fields"]
+    raise ApiError(422, "INVALID", "Scope must be table or header.")
+
+
+def rule_dict(r: dict) -> dict:
+    tgt = g.db.one("SELECT name FROM table_defs WHERE id = ?", [r["target_id"]]) if r["scope"] == "table" else \
+        g.db.one("SELECT name FROM headers WHERE id = ?", [r["target_id"]])
+    return {"id": r["id"], "name": r["name"], "description": r["description"] or "", "scope": r["scope"],
+            "targetId": r["target_id"], "targetName": tgt["name"] if tgt else "", "formula": r["formula"],
+            "severity": r["severity"], "message": r["message"] or "", "field": r["field"] or "", "active": bool(r["active"]),
+            "created_at": r["created_at"], "updated_at": r["updated_at"]}
+
+
+def _rule_fields(d: dict, current: dict | None = None) -> dict:
+    from ..domain import formula as F
+    scope = d.get("scope", current["scope"] if current else "table")
+    target = d.get("targetId", current["target_id"] if current else "")
+    _, inputs, defs = _rule_target(scope, target)
+    src = d.get("formula", current["formula"] if current else "")
+    problems = F.check(src, inputs)
+    if problems:
+        raise ApiError(422, "INVALID_FORMULA", problems[0], errors=[{"message": p} for p in problems])
+    out = {"scope": scope, "target_id": target, "formula": src.strip()}
+    if "name" in d:
+        out["name"] = str(d["name"]).strip()
+        if not out["name"]:
+            raise ApiError(422, "INVALID", "Name is required.")
+    for k in ("description", "message"):
+        if k in d:
+            out[k] = str(d[k] or "").strip()
+    if "severity" in d:
+        if d["severity"] not in ("block", "error", "warning"):
+            raise ApiError(422, "INVALID", "Severity must be Block, Error or Warning.")
+        out["severity"] = d["severity"]
+    if "field" in d:
+        valid = {x["id"] for x in defs} | {"from", "to"}
+        out["field"] = d["field"] if d["field"] in valid else ""
+    if "active" in d:
+        out["active"] = 1 if d["active"] else 0
+    return out
+
+
+@bp.get("/config/validations")
+@admin_required
+def validations():
+    return jsonify(items=[rule_dict(r) for r in g.db.all("SELECT * FROM validation_rules ORDER BY name")])
+
+
+@bp.post("/config/validations/check")
+@admin_required
+def check_formula():
+    """Editor feedback: syntax, unknown inputs, and the inputs/functions available."""
+    from ..domain import formula as F
+    d = request.get_json(silent=True) or {}
+    _, inputs, _ = _rule_target(d.get("scope", "table"), d.get("targetId", ""))
+    return jsonify(problems=F.check(d.get("formula", ""), inputs), inputs=sorted(inputs),
+                   functions=sorted(k for k in F.FUNCS))
+
+
+@bp.post("/config/validations")
+@admin_required
+def create_validation():
+    d = request.get_json(silent=True) or {}
+    t = now()
+    row = {"id": new_id(), "name": "", "description": "", "severity": "error", "message": "", "field": "", "active": 1,
+           "created_at": t, "updated_at": t}
+    row.update(_rule_fields({"name": d.get("name", ""), **d}))
+    g.db.insert("validation_rules", row)
+    return jsonify(rule_dict(row)), 201
+
+
+@bp.put("/config/validations/<rid>")
+@admin_required
+def save_validation(rid: str):
+    r = g.db.one("SELECT * FROM validation_rules WHERE id = ?", [rid])
+    if not r:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    upd = _rule_fields(request.get_json(silent=True) or {}, r)
+    upd["updated_at"] = now()
+    g.db.update("validation_rules", rid, upd)
+    return jsonify(rule_dict(g.db.one("SELECT * FROM validation_rules WHERE id = ?", [rid])))
+
+
+@bp.delete("/config/validations/<rid>")
+@admin_required
+def delete_validation(rid: str):
+    g.db.execute("DELETE FROM validation_rules WHERE id = ?", [rid])
+    return jsonify(ok=True)
