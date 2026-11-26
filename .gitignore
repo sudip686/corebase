@@ -1,0 +1,19 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.env
+server/data/
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+.idea/
+.vscode/
+node_modules/
+
+# Private specs and agent notes (kept locally, never published)
+docs/
+AGENTS.md
+CLAUDE.md

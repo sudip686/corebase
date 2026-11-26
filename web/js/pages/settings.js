@@ -1,0 +1,276 @@
+// SCR-50 Site Settings + library collections and builders (Lists, Tables, Headers, Activities, Projects, Users).
+import { html, useState, useEffect, api, useLoad, Loading, ErrorBox, Icon, PageHead, Empty, Menu, Modal, Field, Search, Section, Panel,
+  TypedDelete, fmtDate, navigate, toast, toastError, useSort, sortBy } from "../lib.js";
+
+const KINDS = {
+  lists: { group: "Logging", label: "Lists", one: "List", api: "/config/lists" },
+  tables: { group: "Logging", label: "Tables", one: "Table", api: "/config/tables" },
+  headers: { group: "Logging", label: "Headers", one: "Header", api: "/config/headers" },
+  activities: { group: "Activities and Projects", label: "Activities", one: "Activity", api: "/config/activities" },
+  projects: { group: "Activities and Projects", label: "Projects", one: "Project", api: "/projects?size=100" },
+  users: { group: "Account", label: "Users", one: "User", api: "/users" },
+};
+const GROUP_TABS = { Logging: ["lists", "tables", "headers"], "Activities and Projects": ["activities", "projects"], Account: ["users"] };
+const TYPES = [["text", "Text"], ["numeric", "Numeric"], ["checkbox", "Checkbox"], ["list", "List"], ["date", "Date"], ["file", "File"]];
+const RULES = { interval: "Interval", depth: "Depth", data: "Data" };
+
+function Cards() {
+  const card = (title, desc, links, disabled) => html`<div class=${"card" + (disabled ? " disabled" : "")}><div class="card-title">${title}</div>
+    <div class="card-body"><div class="muted small">${desc}</div><div class="links small">${links.map(([l, h]) => (h ? html`<a href=${"#" + h}>${l}</a>` : html`<a class="muted" title="Planned" onClick=${() => toast(`${l} is planned for a later milestone.`)}>${l}</a>`))}</div></div></div>`;
+  return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Site Settings" }]} title="Site Settings" />
+    <div class="cards6">
+      ${card("Logging", "Configure lists, tables, fields and headers used to log drill holes.", [["Lists", "/configuration/lists"], ["Tables", "/configuration/tables"], ["Fields"], ["Headers", "/configuration/headers"]])}
+      ${card("Sampling", "Configure sample lists, dispatch fields and analysis workflows.", [["Sample Lists"], ["Dispatch Fields"], ["Dispatch Headers"], ["Analysis Workflows"]])}
+      ${card("Validations and Workflows", "Custom validation rules and workflows.", [["Validations"]], true)}
+      ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups"], ["Projects", "/configuration/projects"], ["Grids"]])}
+      ${card("Integrations", "Connect CoreBase to other systems.", [["API (planned)"]])}
+      ${card("Account", "Manage users and categories.", [["Users", "/configuration/users"], ["Categories"], ["Tech Previews"]])}
+    </div></div>`;
+}
+
+function Collection({ kind }) {
+  const k = KINDS[kind]; const { data, error, loading, reload } = useLoad(() => api.get(k.api), [kind]);
+  const [q, setQ] = useState(""); const [focus, setFocus] = useState(null); const [del, setDel] = useState(null); const [newUser, setNewUser] = useState(false);
+  const [sort, th] = useSort("name");
+  const tabs = GROUP_TABS[k.group].map((t) => ({ label: KINDS[t].label, href: `/configuration/${t}`, active: t === kind }));
+  const items = (data?.items || []).filter((x) => !q || (x.name + " " + (x.description || "") + " " + (x.email || "")).toLowerCase().includes(q.toLowerCase()));
+  const open = (x) => navigate(`/configuration/${kind}/${x.id}`);
+  const remove = (x) => api.del(kind === "projects" ? `/projects/${x.id}?confirm=${encodeURIComponent(x.name)}` : `${k.api}/${x.id}`).then(() => { toast(`Deleted ${x.name}`); reload(); });
+  const f = items.find((x) => x.id === focus);
+  return html`<div class="page"><div class="page-body">
+    <${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: k.group }]} title=${k.group} tabs=${tabs} />
+    <div class="toolbar"><span class="muted small">${items.length} ${k.label}</span><span class="spacer"></span><${Search} value=${q} onInput=${setQ} />
+      <button class="btn primary" onClick=${() => (kind === "users" ? setNewUser(true) : navigate(`/configuration/${kind}/new`))}><${Icon} name="plus" />New</button></div>
+    <div class="card">${loading && !data ? html`<${Loading} />` : error ? html`<${ErrorBox} error=${error} />` : !items.length ? html`<${Empty} title=${`No ${k.label} Matched Your Search.`} />` :
+      kind === "users" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("email", "Email")}<th>Type</th><th>Status</th>${th("createdOn", "Created On")}<th class="menu"></th></tr></thead>
+        <tbody>${sortBy(items, sort.key, sort.dir).map((u) => html`<tr class=${focus === u.id ? "sel" : ""} onClick=${() => setFocus(u.id)}><td><a onClick=${() => open(u)}>${u.name}</a> ${u.isAdmin && html`<span class="badge admin">ADMIN</span>`}</td>
+          <td>${u.email}</td><td>${{ user: "User", reviewer: "Reviewer", cross_shifter: "Cross-shifter" }[u.userType]}</td><td>${u.active ? "Active" : html`<span class="badge">INACTIVE</span>`}</td><td>${fmtDate(u.createdOn)}</td>
+          <td class="menu"><${Menu} items=${[{ label: "Edit", icon: "edit", onClick: () => open(u) }]} /></td></tr>`)}</tbody></table>`
+      : html`<table class="grid"><thead><tr>${th("name", "Name")}${th("description", "Description")}${kind !== "projects" ? th("category", "Category") : th("location", "Location")}
+          ${kind === "tables" ? th("rule_type", "Type") : ""}${th(kind === "projects" ? "createdOn" : "created_at", "Created On")}${th(kind === "projects" ? "lastUpdated" : "updated_at", "Modified On")}<th class="menu"></th></tr></thead>
+        <tbody>${sortBy(items, sort.key, sort.dir).map((x) => html`<tr class=${focus === x.id ? "sel" : ""} onClick=${() => setFocus(x.id)}>
+          <td><a onClick=${() => open(x)}>${x.name}</a> ${x.special_type && x.special_type !== "none" && html`<span class="badge special">${x.special_type.toUpperCase()}</span>`}</td>
+          <td>${x.description}</td><td>${kind === "projects" ? x.location : x.category}</td>${kind === "tables" && html`<td>${RULES[x.rule_type]}</td>`}
+          <td>${fmtDate(x.created_at || x.createdOn)}</td><td>${fmtDate(x.updated_at || x.lastUpdated || x.modifiedOn)}</td>
+          <td class="menu"><${Menu} items=${[{ label: "Edit", icon: "edit", onClick: () => open(x) }, { label: "Delete", icon: "trash", onClick: () => setDel(x) }]} /></td></tr>`)}</tbody></table>`}</div>
+  </div>
+  <${Panel} open=${true}>${f ? html`<${Section} title=${f.name}><dl><dt>Description</dt><dd>${f.description || "—"}</dd>${f.email && html`<dt>Email</dt><dd>${f.email}</dd>`}
+      <dt>Created On</dt><dd>${fmtDate(f.created_at || f.createdOn)}</dd></dl><a onClick=${() => open(f)}>Open</a></${Section}>`
+    : html`<div class="empty"><div>Select ${/^[aeiou]/i.test(k.one) ? "an" : "a"} ${k.one.toLowerCase()} to see more details.</div></div>`}</${Panel}>
+  ${del && html`<${TypedDelete} title=${`Delete ${k.one}`} what=${k.one.toLowerCase()} name=${del.name} onClose=${() => setDel(null)} onConfirm=${() => remove(del)} />`}
+  ${newUser && html`<${NewUser} onClose=${() => setNewUser(false)} onDone=${reload} />`}
+  </div>`;
+}
+
+// ------------------------------------------------------------------ shared builder frame
+function Builder({ kind, title, step2, left, right, onSave, dirty, saving, usedIn, onDelete }) {
+  const k = KINDS[kind];
+  return html`<div class="page-body">
+    <${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: k.group, href: `/configuration/${kind}` }, { label: title }]}
+      title=${title} right=${html`<div class="row" style="margin-left:auto">
+        ${onDelete && html`<button class="btn" onClick=${onDelete}><${Icon} name="trash" />Delete</button>`}
+        <button class="btn primary" disabled=${!dirty || saving} onClick=${onSave}>${saving ? "Saving…" : "Save"}</button></div>`} />
+    <div class="banner"><a href=${`#/configuration/${kind}`}>‹ Back to ${k.label}</a><span class="spacer"></span><b>Name Your ${k.one}</b> › <span>${step2}</span></div>
+    <div class="editor"><div class="card"><div class="card-body">${left}
+      ${usedIn && usedIn.length > 0 && html`<div><div class="section-title">Used In</div>${usedIn.map((u) => html`<div class="small">${u.type}: ${u.name}${u.detail ? " / " + u.detail : ""}</div>`)}</div>`}</div></div>
+      <div class="card"><div class="card-body">${right}</div></div></div></div>`;
+}
+
+function useEditor(kind, id, blank) {
+  const isNew = id === "new"; const k = KINDS[kind];
+  const base = kind === "projects" ? "/projects" : k.api;
+  const ld = useLoad(() => (isNew ? Promise.resolve(blank) : api.get(`${base}/${id}`)), [kind, id]);
+  const [draft, setDraft] = useState(null); const [saving, setSaving] = useState(false);
+  useEffect(() => { if (ld.data) setDraft(structuredClone(ld.data)); }, [ld.data]);
+  const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
+  const dirty = draft && JSON.stringify(draft) !== JSON.stringify(ld.data);
+  const save = async (body) => {
+    setSaving(true);
+    try {
+      const r = isNew ? await api.post(base, body) : await api[kind === "projects" ? "patch" : "put"](`${base}/${id}`, body);
+      toast(`${k.one} saved`); if (isNew) navigate(`/configuration/${kind}/${r.id}`); else ld.reload();
+      return r;
+    } catch (e) { toastError(e); } finally { setSaving(false); }
+  };
+  return { ld, draft, set, dirty, save, saving, isNew };
+}
+
+// ------------------------------------------------------------------ field/column definitions editor
+function DefsEditor({ defs, onChange, lists, kind }) {
+  const upd = (i, patch) => onChange(defs.map((d, j) => (j === i ? { ...d, ...patch } : d)));
+  const move = (i, dir) => { const a = [...defs]; const j = i + dir; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; onChange(a); };
+  const types = kind === "column" ? TYPES.filter(([t]) => t !== "file") : TYPES;
+  return html`<table class="deflist"><thead><tr><th></th><th>Name *</th><th>Type</th><th>Req.</th><th>List</th><th>Min</th><th>Max</th>${kind === "field" && html`<th>Section</th>`}<th></th></tr></thead>
+    <tbody>${defs.map((d, i) => html`<tr>
+      <td><button class="iconbtn" aria-label="Move up" onClick=${() => move(i, -1)}>▲</button><button class="iconbtn" aria-label="Move down" onClick=${() => move(i, 1)}>▼</button></td>
+      <td><input type="text" aria-label="Name" value=${d.name} onInput=${(e) => upd(i, { name: e.target.value })} /></td>
+      <td><select aria-label="Type" value=${d.type} onChange=${(e) => upd(i, { type: e.target.value })}>${types.map(([v, l]) => html`<option value=${v}>${l}</option>`)}</select></td>
+      <td><input type="checkbox" aria-label="Required" checked=${!!d.required} onChange=${(e) => upd(i, { required: e.target.checked })} /></td>
+      <td>${d.type === "list" ? html`<select aria-label="List" value=${d.list_id || ""} onChange=${(e) => upd(i, { list_id: e.target.value })}><option value="">Choose…</option>${lists.map((l) => html`<option value=${l.id}>${l.name}</option>`)}</select>` : ""}</td>
+      <td>${d.type === "numeric" ? html`<input class="n" aria-label="Min" value=${d.min ?? ""} onInput=${(e) => upd(i, { min: e.target.value })} />` : ""}</td>
+      <td>${d.type === "numeric" ? html`<input class="n" aria-label="Max" value=${d.max ?? ""} onInput=${(e) => upd(i, { max: e.target.value })} />` : ""}</td>
+      ${kind === "field" && html`<td><input type="text" aria-label="Section" value=${d.section || ""} onInput=${(e) => upd(i, { section: e.target.value })} /></td>`}
+      <td><button class="iconbtn" aria-label="Remove" onClick=${() => onChange(defs.filter((_, j) => j !== i))}><${Icon} name="trash" /></button></td></tr>`)}</tbody></table>
+    <div><button class="btn text" onClick=${() => onChange([...defs, { name: "", type: "text", required: false }])}><${Icon} name="plus" />Add New ${kind === "field" ? "Field" : "Column"}</button></div>`;
+}
+
+const cleanDefs = (defs) => defs.map((d) => ({ ...d, min: d.min === "" ? undefined : d.min, max: d.max === "" ? undefined : d.max }));
+
+// ------------------------------------------------------------------ list editor
+function ListEditor({ id }) {
+  const e = useEditor("lists", id, { name: "", description: "", category: "", values: [] });
+  if (!e.draft) return e.ld.error ? html`<${ErrorBox} error=${e.ld.error} />` : html`<${Loading} />`;
+  const d = e.draft; const vals = d.values || [];
+  const setV = (i, p) => e.set({ values: vals.map((v, j) => (j === i ? { ...v, ...p } : v)) });
+  const save = async () => { if (e.isNew) { const r = await e.save({ name: d.name, description: d.description, category: d.category }); if (r && vals.length) await api.put(`/config/lists/${r.id}`, { values: vals }); } else e.save(d); };
+  return html`<${Builder} kind="lists" title=${e.isNew ? "New List" : d.name} step2="Configure Your List" dirty=${e.dirty && d.name.trim()} saving=${e.saving} onSave=${save} usedIn=${d.usedIn}
+    left=${html`<${Field} label="Name" required><input value=${d.name} onInput=${(x) => e.set({ name: x.target.value })} /></${Field}>
+      <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(x) => e.set({ description: x.target.value })} /></${Field}>
+      <${Field} label="Category"><input value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>`}
+    right=${html`<div class="section-title">Edit List</div><table class="deflist"><thead><tr><th>#</th><th>Active</th><th>Colour</th><th>Value *</th><th>Description</th><th></th></tr></thead>
+      <tbody>${vals.map((v, i) => html`<tr><td class="muted">${i + 1}</td><td><input type="checkbox" aria-label="Active" checked=${v.active !== false} onChange=${(x) => setV(i, { active: x.target.checked })} /></td>
+        <td><input type="color" class="swatch" aria-label="Colour" value=${v.colour || "#ffffff"} onInput=${(x) => setV(i, { colour: x.target.value })} /></td>
+        <td><input type="text" aria-label="Value" value=${v.value} onInput=${(x) => setV(i, { value: x.target.value })} /></td>
+        <td><input type="text" aria-label="Description" value=${v.description || ""} onInput=${(x) => setV(i, { description: x.target.value })} /></td>
+        <td><button class="iconbtn" aria-label="Remove" onClick=${() => e.set({ values: vals.filter((_, j) => j !== i) })}><${Icon} name="trash" /></button></td></tr>`)}</tbody></table>
+      <div><button class="btn text" onClick=${() => e.set({ values: [...vals, { value: "", description: "", colour: "", active: true }] })}><${Icon} name="plus" />Add New Value</button></div>`} />`;
+}
+
+// ------------------------------------------------------------------ table builder
+function TableEditor({ id }) {
+  const e = useEditor("tables", id, { name: "", label: "", description: "", category: "", rule_type: "interval", special_type: "none", allow_gaps: false, allow_overlaps: false, allow_duplicates: false, overlap_policy: "error", columns: [] });
+  const lists = useLoad(() => api.get("/config/lists"), []);
+  if (!e.draft) return e.ld.error ? html`<${ErrorBox} error=${e.ld.error} />` : html`<${Loading} />`;
+  const d = e.draft; const locked = (d.usedIn || []).length > 0;
+  return html`<${Builder} kind="tables" title=${e.isNew ? "New Table" : d.name} step2="Configure Your Table" dirty=${e.dirty && d.name.trim()} saving=${e.saving}
+    onSave=${() => e.save({ ...d, label: d.label || d.name, columns: cleanDefs(d.columns) })} usedIn=${d.usedIn}
+    left=${html`<${Field} label="Name" required><input value=${d.name} onInput=${(x) => e.set({ name: x.target.value })} /></${Field}>
+      <${Field} label="Label" required><input value=${d.label} placeholder=${d.name} onInput=${(x) => e.set({ label: x.target.value })} /></${Field}>
+      <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(x) => e.set({ description: x.target.value })} /></${Field}>
+      <${Field} label="Category"><input value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>
+      <${Field} label="Type" required><select disabled=${locked} title=${locked ? "Type can't be changed for tables used in activities." : ""} value=${d.rule_type} onChange=${(x) => e.set({ rule_type: x.target.value })}>
+        ${Object.entries(RULES).map(([v, l]) => html`<option value=${v}>${l}</option>`)}</select></${Field}>
+      <${Field} label="Special type"><select value=${d.special_type} onChange=${(x) => e.set({ special_type: x.target.value })}>${["none", "lithology", "survey", "samples"].map((v) => html`<option value=${v}>${v === "none" ? "None" : v[0].toUpperCase() + v.slice(1)}</option>`)}</select></${Field}>
+      <div class="section-title">Validations</div>
+      <label class="check"><input type="checkbox" checked=${d.allow_gaps} onChange=${(x) => e.set({ allow_gaps: x.target.checked })} />Allow Gaps</label>
+      <label class="check"><input type="checkbox" checked=${d.allow_overlaps} onChange=${(x) => e.set({ allow_overlaps: x.target.checked })} />Allow Overlaps</label>
+      <label class="check"><input type="checkbox" checked=${d.allow_duplicates} onChange=${(x) => e.set({ allow_duplicates: x.target.checked })} />Allow Duplicates</label>
+      <${Field} label="When an overlap is entered"><select value=${d.overlap_policy} onChange=${(x) => e.set({ overlap_policy: x.target.value })}>
+        <option value="error">Save the row and flag it as an error</option><option value="reject">Reject the row</option></select></${Field}>`}
+    right=${html`<div class="section-title">Columns</div>${d.rule_type === "interval" && html`<div class="small muted">From, To and Thickness are added automatically.</div>`}
+      <${DefsEditor} kind="column" defs=${d.columns} lists=${lists.data?.items || []} onChange=${(c) => e.set({ columns: c })} />`} />`;
+}
+
+// ------------------------------------------------------------------ header builder
+function HeaderEditor({ id }) {
+  const e = useEditor("headers", id, { name: "", category: "", description: "", fields: [] });
+  const lists = useLoad(() => api.get("/config/lists"), []);
+  if (!e.draft) return e.ld.error ? html`<${ErrorBox} error=${e.ld.error} />` : html`<${Loading} />`;
+  const d = e.draft;
+  return html`<${Builder} kind="headers" title=${e.isNew ? "New Header" : d.name} step2="Configure Your Header" dirty=${e.dirty && d.name.trim()} saving=${e.saving}
+    onSave=${() => e.save({ ...d, fields: cleanDefs(d.fields) })} usedIn=${d.usedIn}
+    left=${html`<${Field} label="Name" required><input value=${d.name} onInput=${(x) => e.set({ name: x.target.value })} /></${Field}>
+      <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(x) => e.set({ description: x.target.value })} /></${Field}>
+      <${Field} label="Category"><input value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>`}
+    right=${html`<div class="section-title">Fields</div><${DefsEditor} kind="field" defs=${d.fields} lists=${lists.data?.items || []} onChange=${(f) => e.set({ fields: f })} />`} />`;
+}
+
+// ------------------------------------------------------------------ activity builder
+function ActivityEditor({ id }) {
+  const e = useEditor("activities", id, { name: "", category: "", description: "", type: "drillhole", target_depth: "", header_id: "", table_ids: [], auto_increment: true, prefix: "MX", negative_dip_down: false });
+  const headers = useLoad(() => api.get("/config/headers"), []); const tables = useLoad(() => api.get("/config/tables"), []);
+  if (!e.draft) return e.ld.error ? html`<${ErrorBox} error=${e.ld.error} />` : html`<${Loading} />`;
+  const d = e.draft; const all = tables.data?.items || [];
+  const toggle = (tid) => e.set({ table_ids: d.table_ids.includes(tid) ? d.table_ids.filter((x) => x !== tid) : [...d.table_ids, tid] });
+  return html`<${Builder} kind="activities" title=${e.isNew ? "New Activity" : d.name} step2="Logging & Sampling" dirty=${e.dirty && d.name.trim()} saving=${e.saving} onSave=${() => e.save(d)} usedIn=${d.usedIn}
+    left=${html`<${Field} label="Type" required><select disabled><option>Drill Hole</option></select></${Field}>
+      <${Field} label="Name" required><input value=${d.name} onInput=${(x) => e.set({ name: x.target.value })} /></${Field}>
+      <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(x) => e.set({ description: x.target.value })} /></${Field}>
+      <${Field} label="Category"><input value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>
+      <${Field} label="Target Depth"><input inputmode="decimal" value=${d.target_depth} onInput=${(x) => e.set({ target_depth: x.target.value })} /></${Field}>
+      <div class="section-title">Options</div>
+      <label class="check"><input type="checkbox" checked=${d.negative_dip_down} onChange=${(x) => e.set({ negative_dip_down: x.target.checked })} />Negative survey dip points down</label>
+      <label class="check"><input type="checkbox" checked=${d.auto_increment} onChange=${(x) => e.set({ auto_increment: x.target.checked })} />Auto-number new holes</label>
+      <${Field} label="Hole number prefix"><input value=${d.prefix} onInput=${(x) => e.set({ prefix: x.target.value })} /></${Field}>`}
+    right=${html`<div class="section-title">Logging</div>
+      <${Field} label="Header"><select value=${d.header_id || ""} onChange=${(x) => e.set({ header_id: x.target.value })}><option value="">None</option>${(headers.data?.items || []).map((h) => html`<option value=${h.id}>${h.name}</option>`)}</select></${Field}>
+      <div class="field"><label>Tables (in order)</label>
+        ${d.table_ids.map((tid, i) => { const t = all.find((x) => x.id === tid); return t && html`<div class="row"><span class="muted">${i + 1}.</span>${t.name} (${t.label})
+          ${t.special_type !== "none" && html`<span class="badge special">${t.special_type.toUpperCase()}</span>`}<span class="small muted">${RULES[t.rule_type]}</span><span class="spacer"></span>
+          <button class="iconbtn" aria-label="Remove" onClick=${() => toggle(tid)}><${Icon} name="x" /></button></div>`; })}
+        <${Menu} left items=${all.filter((t) => !d.table_ids.includes(t.id)).map((t) => ({ label: t.name, onClick: () => toggle(t.id) }))}
+          trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Add Tables</button>`} /></div>
+      <div class="section-title">Sampling</div><div class="small muted">Sample types and analysis flows are planned for M3.</div>`} />`;
+}
+
+// ------------------------------------------------------------------ project setup
+function ProjectEditor({ id }) {
+  const e = useEditor("projects", id, { name: "", description: "", location: "", activities: [], members: [] });
+  const acts = useLoad(() => api.get("/config/activities"), []); const users = useLoad(() => api.get("/users"), []);
+  const [del, setDel] = useState(false);
+  if (!e.draft) return e.ld.error ? html`<${ErrorBox} error=${e.ld.error} />` : html`<${Loading} />`;
+  const d = e.draft;
+  const call = (p) => p.then((r) => { e.ld.setData(r); toast("Project updated"); }, toastError);
+  const setMembers = (m) => call(api.put(`/projects/${id}/members`, { members: m.map((x) => ({ userId: x.id, role: x.role })) }));
+  const avail = (users.data?.items || []).filter((u) => u.active && !d.members.some((m) => m.id === u.id));
+  return html`<${Builder} kind="projects" title=${e.isNew ? "New Project" : d.name} step2="Assign Activities" dirty=${e.dirty && d.name.trim()} saving=${e.saving}
+    onSave=${() => e.save({ name: d.name, description: d.description, location: d.location })} onDelete=${!e.isNew && (() => setDel(true))}
+    left=${html`<${Field} label="Name" required><input value=${d.name} onInput=${(x) => e.set({ name: x.target.value })} /></${Field}>
+      <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(x) => e.set({ description: x.target.value })} /></${Field}>
+      <${Field} label="Location"><input value=${d.location} onInput=${(x) => e.set({ location: x.target.value })} /></${Field}>
+      ${del && html`<${TypedDelete} title="Delete Project" what="project" name=${d.name} onClose=${() => setDel(false)}
+        onConfirm=${() => api.del(`/projects/${id}?confirm=${encodeURIComponent(d.name)}`).then(() => { toast("Project deleted"); navigate("/configuration/projects"); })} />`}`}
+    right=${e.isNew ? html`<div class="muted">Save the project first, then assign activities and users.</div>` : html`
+      <div class="section-title">Activities</div>
+      ${d.activities.map((a) => html`<div class="row">${a.name}<span class="spacer"></span><button class="iconbtn" aria-label="Remove activity" onClick=${() => call(api.del(`/projects/${id}/activities/${a.id}`))}><${Icon} name="x" /></button></div>`)}
+      <${Menu} left items=${(acts.data?.items || []).filter((a) => !d.activities.some((x) => x.id === a.id)).map((a) => ({ label: a.name, onClick: () => call(api.post(`/projects/${id}/activities`, { activityId: a.id })) }))}
+        trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Click to add Activity</button>`} />
+      <div class="section-title">Users</div>
+      <table class="deflist"><thead><tr><th>User</th><th>Role</th><th></th></tr></thead><tbody>${d.members.map((m) => html`<tr><td><span class="row"><span class="avatar">${m.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>${m.name}<span class="muted small">${m.email}</span></span></td>
+        <td><select value=${m.role} onChange=${(x) => setMembers(d.members.map((y) => (y.id === m.id ? { ...y, role: x.target.value } : y)))}><option value="editor">Editor</option><option value="reader">Read only</option></select></td>
+        <td><button class="iconbtn" aria-label="Unassign" onClick=${() => setMembers(d.members.filter((y) => y.id !== m.id))}><${Icon} name="x" /></button></td></tr>`)}</tbody></table>
+      <${Menu} left items=${avail.map((u) => ({ label: `${u.name} (${u.email})`, onClick: () => setMembers([...d.members, { id: u.id, role: "editor" }]) }))}
+        trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Assign Users</button>`} />
+      <div class="small muted">Administrators can see every project without being assigned.</div>`} />`;
+}
+
+// ------------------------------------------------------------------ users
+function NewUser({ onClose, onDone }) {
+  const [d, setD] = useState({ name: "", email: "", password: "", userType: "user", isAdmin: false });
+  const go = () => api.post("/users", d).then(() => { toast("User created. Share the temporary password with them securely."); onDone(); onClose(); }, toastError);
+  return html`<${Modal} title="New User" icon="user" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!d.name || !d.email || d.password.length < 8} onClick=${go}>Create</button>`}>
+    <${Field} label="Name" required><input value=${d.name} onInput=${(e) => setD({ ...d, name: e.target.value })} /></${Field}>
+    <${Field} label="Email" required><input type="email" value=${d.email} onInput=${(e) => setD({ ...d, email: e.target.value })} /></${Field}>
+    <${Field} label="Temporary password" required error=${d.password && d.password.length < 8 ? "At least 8 characters" : ""}><input type="text" autocomplete="off" value=${d.password} onInput=${(e) => setD({ ...d, password: e.target.value })} /></${Field}>
+    <${Field} label="User type"><select value=${d.userType} onChange=${(e) => setD({ ...d, userType: e.target.value, isAdmin: e.target.value === "reviewer" ? false : d.isAdmin })}>
+      <option value="user">User</option><option value="reviewer">Reviewer (read only)</option><option value="cross_shifter">Cross-shifter</option></select></${Field}>
+    <label class="check"><input type="checkbox" disabled=${d.userType === "reviewer"} checked=${d.isAdmin} onChange=${(e) => setD({ ...d, isAdmin: e.target.checked })} />Administrator</label>
+  </${Modal}>`;
+}
+
+function UserEditor({ id }) {
+  const all = useLoad(() => api.get("/users"), [id]); const [pw, setPw] = useState("");
+  if (all.loading && !all.data) return html`<${Loading} />`;
+  const u = all.data?.items.find((x) => x.id === id);
+  if (!u) return html`<div class="page-body"><${ErrorBox} error=${{ message: "User not found." }} /></div>`;
+  const patch = (b) => api.patch(`/users/${id}`, b).then(() => { toast("User updated"); all.reload(); setPw(""); }, toastError);
+  return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: "Account", href: "/configuration/users" }, { label: u.name }]} title=${u.name} />
+    <div class="card" style="max-width:520px"><div class="card-body" style="display:flex;flex-direction:column;gap:12px">
+      <div class="muted">${u.email}</div>
+      <label class="check"><input type="checkbox" disabled=${u.userType === "reviewer"} checked=${u.isAdmin} onChange=${(e) => patch({ isAdmin: e.target.checked })} />Administrator</label>
+      <label class="check"><input type="checkbox" checked=${u.active} onChange=${(e) => patch({ active: e.target.checked })} />Active (can sign in)</label>
+      <${Field} label="Set a new password"><div class="row"><input type="text" autocomplete="off" value=${pw} onInput=${(e) => setPw(e.target.value)} />
+        <button class="btn" disabled=${pw.length < 8} onClick=${() => patch({ password: pw })}>Set Password</button></div></${Field}>
+      <div><a href="#/configuration/users">‹ Back to Users</a></div></div></div></div>`;
+}
+
+const EDITORS = { lists: ListEditor, tables: TableEditor, headers: HeaderEditor, activities: ActivityEditor, projects: ProjectEditor, users: UserEditor };
+
+export function SettingsRouter({ path }) {
+  const parts = path.split("/").filter(Boolean); // configuration, kind, id
+  const kind = parts[1], id = parts[2];
+  if (!kind) return html`<${Cards} />`;
+  if (!KINDS[kind]) return html`<div class="page-body"><${Empty} icon="alert" title="Page not found" /></div>`;
+  if (id) { const E = EDITORS[kind]; return html`<${E} key=${kind + id} id=${id} />`; }
+  return html`<${Collection} key=${kind} kind=${kind} />`;
+}

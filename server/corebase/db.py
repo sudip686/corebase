@@ -1,0 +1,202 @@
+"""Thin, portable database layer (PostgreSQL in production, SQLite locally/tests).
+
+Rules (see ADR-017):
+- Write SQL with `?` placeholders; they are converted to `%s` for PostgreSQL.
+- Never put a literal `%` in SQL text; pass LIKE patterns as parameters.
+- JSON is stored as TEXT (use `dumps`/`loads`), booleans as INTEGER 0/1,
+  timestamps as ISO-8601 UTC TEXT, depths as canonical decimal TEXT.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Iterable
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+  password_hash TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0,
+  user_type TEXT NOT NULL DEFAULT 'user', active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, location TEXT,
+  created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS project_members (
+  project_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL,
+  PRIMARY KEY (project_id, user_id));
+CREATE TABLE IF NOT EXISTS project_activities (
+  project_id TEXT NOT NULL, activity_id TEXT NOT NULL,
+  PRIMARY KEY (project_id, activity_id));
+CREATE TABLE IF NOT EXISTS lists (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT, category TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS list_values (
+  id TEXT PRIMARY KEY, list_id TEXT NOT NULL, value TEXT NOT NULL, description TEXT,
+  colour TEXT, active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS headers (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, category TEXT, description TEXT,
+  fields TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS table_defs (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, label TEXT NOT NULL, category TEXT,
+  description TEXT, rule_type TEXT NOT NULL, special_type TEXT NOT NULL DEFAULT 'none',
+  allow_gaps INTEGER NOT NULL DEFAULT 0, allow_overlaps INTEGER NOT NULL DEFAULT 0,
+  allow_duplicates INTEGER NOT NULL DEFAULT 0, overlap_policy TEXT NOT NULL DEFAULT 'error',
+  columns TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS activities (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, category TEXT, description TEXT,
+  type TEXT NOT NULL DEFAULT 'drillhole', target_depth TEXT, header_id TEXT,
+  table_ids TEXT NOT NULL, auto_increment INTEGER NOT NULL DEFAULT 1,
+  prefix TEXT NOT NULL DEFAULT 'MX', next_number INTEGER NOT NULL DEFAULT 0,
+  negative_dip_down INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS holes (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, activity_id TEXT NOT NULL,
+  hole_number TEXT NOT NULL, status TEXT NOT NULL, state TEXT NOT NULL,
+  header_values TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT, created_at TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL,
+  UNIQUE (project_id, activity_id, hole_number));
+CREATE TABLE IF NOT EXISTS table_rows (
+  id TEXT PRIMARY KEY, hole_id TEXT NOT NULL, table_id TEXT NOT NULL,
+  depth_from TEXT, depth_to TEXT, vals TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT, created_at TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_rows_hole_table ON table_rows (hole_id, table_id);
+CREATE TABLE IF NOT EXISTS files (
+  id TEXT PRIMARY KEY, hole_id TEXT, field_id TEXT, filename TEXT NOT NULL,
+  mime TEXT, size INTEGER NOT NULL, sha256 TEXT NOT NULL, data {BLOB},
+  expired INTEGER NOT NULL DEFAULT 0, created_by TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL, project_id TEXT,
+  status TEXT NOT NULL, progress INTEGER NOT NULL DEFAULT 0, params TEXT NOT NULL,
+  idempotency_key TEXT UNIQUE, output_file_id TEXT, log_file_id TEXT, error_summary TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0, created_by TEXT, created_at TEXT NOT NULL,
+  started_at TEXT, finished_at TEXT, expires_at TEXT);
+CREATE TABLE IF NOT EXISTS events (
+  id TEXT PRIMARY KEY, actor_id TEXT, actor_name TEXT, verb TEXT NOT NULL,
+  description TEXT NOT NULL, project_id TEXT, hole_id TEXT, target_path TEXT,
+  job_id TEXT, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_events_created ON events (created_at);
+CREATE TABLE IF NOT EXISTS row_history (
+  id TEXT PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
+  before_json TEXT, after_json TEXT, changed_by TEXT, changed_at TEXT NOT NULL);
+"""
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+def dumps(v: Any) -> str:
+    return json.dumps(v, separators=(",", ":"), default=str)
+
+
+def loads(v: Any, default: Any = None) -> Any:
+    if v is None or v == "":
+        return default
+    return json.loads(v)
+
+
+class Database:
+    def __init__(self, url: str):
+        self.url = url
+        self.is_pg = url.startswith("postgres")
+        self._lock = threading.Lock()
+
+    # ---- connections -------------------------------------------------
+    def connect(self):
+        if self.is_pg:
+            import psycopg  # imported lazily so SQLite works without it
+            from psycopg.rows import dict_row
+
+            return psycopg.connect(self.url, row_factory=dict_row)
+        path = self.url.replace("sqlite:///", "", 1)
+        if path != ":memory:" and os.path.dirname(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        conn = sqlite3.connect(path, timeout=30, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=OFF")
+        return conn
+
+    def init_schema(self) -> None:
+        ddl = _SCHEMA.replace("{BLOB}", "BYTEA" if self.is_pg else "BLOB")
+        conn = self.connect()
+        try:
+            cur = conn.cursor()
+            for stmt in [s.strip() for s in ddl.split(";") if s.strip()]:
+                cur.execute(stmt)
+            conn.commit()
+        finally:
+            conn.close()
+
+
+class Session:
+    """One connection + transaction. Use `commit()`/`rollback()` explicitly."""
+
+    def __init__(self, db: Database):
+        self.db = db
+        self.conn = db.connect()
+
+    def _sql(self, sql: str) -> str:
+        return sql.replace("?", "%s") if self.db.is_pg else sql
+
+    def _prep(self, params: Iterable[Any]) -> tuple:
+        out = []
+        for p in params:
+            if isinstance(p, bool):
+                out.append(1 if p else 0)
+            else:
+                out.append(p)
+        return tuple(out)
+
+    def execute(self, sql: str, params: Iterable[Any] = ()) -> int:
+        cur = self.conn.cursor()
+        cur.execute(self._sql(sql), self._prep(params))
+        return cur.rowcount
+
+    def all(self, sql: str, params: Iterable[Any] = ()) -> list[dict]:
+        cur = self.conn.cursor()
+        cur.execute(self._sql(sql), self._prep(params))
+        rows = cur.fetchall()
+        return [dict(r) for r in rows]
+
+    def one(self, sql: str, params: Iterable[Any] = ()) -> dict | None:
+        rows = self.all(sql, params)
+        return rows[0] if rows else None
+
+    def insert(self, table: str, data: dict) -> None:
+        cols = list(data.keys())
+        sql = f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})"
+        self.execute(sql, [data[c] for c in cols])
+
+    def update(self, table: str, id_: str, data: dict) -> int:
+        sets = ", ".join(f"{c} = ?" for c in data)
+        return self.execute(f"UPDATE {table} SET {sets} WHERE id = ?", [*data.values(), id_])
+
+    def commit(self) -> None:
+        self.conn.commit()
+
+    def rollback(self) -> None:
+        self.conn.rollback()
+
+    def close(self) -> None:
+        try:
+            self.conn.close()
+        except Exception:  # pragma: no cover
+            pass
+
+
+def blob(v: Any) -> bytes:
+    """Normalise BLOB/BYTEA values (memoryview in psycopg) to bytes."""
+    if v is None:
+        return b""
+    if isinstance(v, memoryview):
+        return v.tobytes()
+    return bytes(v)

@@ -1,0 +1,291 @@
+"""Drill holes: list, create, header autosave, status/state, rename, delete, header files."""
+from __future__ import annotations
+
+import hashlib
+
+from flask import Blueprint, Response, current_app, g, jsonify, request
+
+from ..db import blob, dumps, loads, new_id, now
+from ..errors import ApiError
+from ..security import login_required, require_hole, require_project
+from ..services import (activity_bundle, emit, header_def, header_issues, history, hole_path,
+                        list_values_map, serialize_hole)
+from ..domain import validation as V
+from .projects import page_args
+
+bp = Blueprint("holes", __name__)
+
+STATUSES = {"new": "New", "in_progress": "In Progress"}
+STATES = {"active": "Active", "locked": "Locked", "archived": "Archived"}
+
+
+def _activity_in_project(project_id: str, activity_id: str) -> dict:
+    a = g.db.one("SELECT a.* FROM activities a JOIN project_activities pa ON pa.activity_id = a.id "
+                 "WHERE pa.project_id = ? AND a.id = ?", [project_id, activity_id])
+    if not a:
+        raise ApiError(422, "INVALID", "This activity is not part of the project.")
+    return a
+
+
+def next_hole_number(activity: dict, project_id: str) -> str:
+    """MX-000, MX-001 … skipping numbers already taken in this project + activity."""
+    n = activity["next_number"]
+    prefix = activity["prefix"] or "MX"
+    while True:
+        cand = f"{prefix}-{n:03d}"
+        if not g.db.one("SELECT id FROM holes WHERE project_id = ? AND activity_id = ? AND hole_number = ?",
+                        [project_id, activity["id"], cand]):
+            g.db.update("activities", activity["id"], {"next_number": n + 1})
+            return cand
+        n += 1
+
+
+def create_hole(project: dict, activity: dict, number: str | None, values: dict | None = None,
+                user: dict | None = None, status: str = "new") -> dict:
+    user = user or g.user
+    number = (number or "").strip()
+    if not number:
+        if not activity["auto_increment"]:
+            raise ApiError(422, "INVALID", "Hole number is required.")
+        number = next_hole_number(activity, project["id"])
+    if g.db.one("SELECT id FROM holes WHERE project_id = ? AND activity_id = ? AND hole_number = ?",
+                [project["id"], activity["id"], number]):
+        raise ApiError(409, "NAME_TAKEN", f"Hole {number} already exists in this project.")
+    t = now()
+    h = {"id": new_id(), "project_id": project["id"], "activity_id": activity["id"], "hole_number": number,
+         "status": status, "state": "active", "header_values": dumps(values or {}), "version": 1,
+         "created_by": user["id"], "created_at": t, "updated_by": user["id"], "updated_at": t}
+    g.db.insert("holes", h)
+    emit(g.db, user, "created", f"Created {number}", project_id=project["id"], hole_id=h["id"],
+         target_path=hole_path(g.db, h))
+    return h
+
+
+@bp.get("/projects/<pid>/holes")
+@login_required
+def list_holes(pid: str):
+    require_project(pid)
+    page, size = page_args()
+    q = (request.args.get("q") or "").strip().lower()
+    activity = request.args.get("activityId")
+    states = [s for s in (request.args.get("states") or "active,locked").split(",") if s in STATES]
+    sql = "SELECT * FROM holes WHERE project_id = ?"
+    params: list = [pid]
+    if activity:
+        sql += " AND activity_id = ?"
+        params.append(activity)
+    if states:
+        sql += f" AND state IN ({','.join('?' for _ in states)})"
+        params += states
+    if q:
+        sql += " AND LOWER(hole_number) LIKE ?"
+        params.append(f"%{q}%")
+    rows = g.db.all(sql + " ORDER BY hole_number", params)
+    total = len(rows)
+    rows = rows[(page - 1) * size: page * size]
+    names = {a["id"]: a["name"] for a in g.db.all("SELECT id, name FROM activities")}
+    headers: dict = {}
+    items = []
+    for h in rows:
+        if h["activity_id"] not in headers:
+            a = g.db.one("SELECT header_id FROM activities WHERE id = ?", [h["activity_id"]])
+            headers[h["activity_id"]] = header_def(g.db, a["header_id"] if a else None) or {"fields": []}
+        items.append(serialize_hole(g.db, h, activity_name=names.get(h["activity_id"], ""),
+                                    header=headers[h["activity_id"]]))
+    return jsonify(items=items, total=total, page=page, size=size)
+
+
+@bp.post("/projects/<pid>/holes")
+@login_required
+def new_hole(pid: str):
+    project = require_project(pid, "edit")
+    d = request.get_json(silent=True) or {}
+    activity = _activity_in_project(pid, d.get("activityId", ""))
+    h = create_hole(project, activity, d.get("holeNumber"))
+    return jsonify(serialize_hole(g.db, h)), 201
+
+
+@bp.get("/holes/<hid>")
+@login_required
+def get_hole(hid: str):
+    hole, project = require_hole(hid)
+    bundle = activity_bundle(g.db, hole["activity_id"])
+    out = serialize_hole(g.db, hole, header=bundle["header"])
+    out.update(projectName=project["name"], role=project["_role"], bundle=bundle,
+               headerIssues=[i.as_dict() for i in header_issues(g.db, hole, bundle["header"])],
+               files={f["field_id"]: {"id": f["id"], "filename": f["filename"], "size": f["size"]}
+                      for f in g.db.all("SELECT id, field_id, filename, size FROM files WHERE hole_id = ?", [hid])})
+    return jsonify(out)
+
+
+def _editable(hole: dict) -> None:
+    if hole["state"] == "locked":
+        raise ApiError(423, "LOCKED", "This hole is locked and cannot be edited.")
+    if hole["state"] == "archived":
+        raise ApiError(423, "ARCHIVED", "This hole is archived and cannot be edited.")
+
+
+@bp.patch("/holes/<hid>/header")
+@login_required
+def save_header(hid: str):
+    """Autosave on blur: merge only the changed fields (ADR: no event for edits)."""
+    hole, _ = require_hole(hid, "edit")
+    _editable(hole)
+    d = request.get_json(silent=True) or {}
+    if "version" in d and int(d["version"]) != hole["version"]:
+        raise ApiError(409, "VERSION_CONFLICT", "Someone else changed this hole. Reload to see the latest.",
+                       extra={"current": serialize_hole(g.db, hole)})
+    a = g.db.one("SELECT header_id FROM activities WHERE id = ?", [hole["activity_id"]])
+    header = header_def(g.db, a["header_id"] if a else None) or {"fields": []}
+    defs = {f["id"]: f for f in header["fields"]}
+    before = loads(hole["header_values"], {})
+    vals = dict(before)
+    for fid, v in (d.get("values") or {}).items():
+        if fid not in defs or defs[fid].get("read_only") or defs[fid]["type"] == "file":
+            continue
+        cv = V.coerce_value(defs[fid], v)
+        if cv is None:
+            vals.pop(fid, None)
+        else:
+            vals[fid] = cv
+    upd = {"header_values": dumps(vals), "version": hole["version"] + 1, "updated_by": g.user["id"],
+           "updated_at": now()}
+    g.db.update("holes", hid, upd)
+    history(g.db, g.user, "hole", hid, before, vals)
+    hole.update(upd)
+    issues = V.validate_header(header["fields"], vals, list_values_map(g.db))
+    return jsonify(hole=serialize_hole(g.db, hole, header=header), headerIssues=[i.as_dict() for i in issues])
+
+
+@bp.post("/holes/<hid>/status")
+@login_required
+def set_status(hid: str):
+    hole, project = require_hole(hid, "edit")
+    _editable(hole)
+    status = (request.get_json(silent=True) or {}).get("status")
+    if status not in STATUSES:
+        raise ApiError(422, "INVALID", "Unknown status.")
+    if status == "in_progress":
+        issues = header_issues(g.db, hole)
+        if issues:
+            raise ApiError(422, "HEADER_INCOMPLETE",
+                           "Complete the required header fields before moving to In Progress.",
+                           errors=[i.as_dict() for i in issues])
+    if status != hole["status"]:
+        g.db.update("holes", hid, {"status": status, "version": hole["version"] + 1,
+                                   "updated_by": g.user["id"], "updated_at": now()})
+        emit(g.db, g.user, "status", f"Changed status of {hole['hole_number']} to {STATUSES[status]}",
+             project_id=project["id"], hole_id=hid, target_path=hole_path(g.db, hole))
+    return jsonify(serialize_hole(g.db, g.db.one("SELECT * FROM holes WHERE id = ?", [hid])))
+
+
+@bp.post("/holes/state")
+@login_required
+def set_state():
+    """Bulk Change State (Active / Locked / Archived)."""
+    d = request.get_json(silent=True) or {}
+    state = d.get("state")
+    if state not in STATES:
+        raise ApiError(422, "INVALID", "Unknown state.")
+    out = []
+    for hid in d.get("holeIds") or []:
+        hole, project = require_hole(hid, "edit")
+        if hole["state"] != state:
+            g.db.update("holes", hid, {"state": state, "version": hole["version"] + 1,
+                                       "updated_by": g.user["id"], "updated_at": now()})
+            emit(g.db, g.user, "state", f"Changed state of {hole['hole_number']} to {STATES[state]}",
+                 project_id=project["id"], hole_id=hid, target_path=hole_path(g.db, hole))
+        out.append(hid)
+    return jsonify(updated=out)
+
+
+@bp.post("/holes/<hid>/rename")
+@login_required
+def rename(hid: str):
+    hole, project = require_hole(hid, "edit")
+    _editable(hole)
+    number = str((request.get_json(silent=True) or {}).get("holeNumber", "")).strip()
+    if not number:
+        raise ApiError(422, "INVALID", "Hole number is required.")
+    if number != hole["hole_number"] and g.db.one(
+            "SELECT id FROM holes WHERE project_id = ? AND activity_id = ? AND hole_number = ?",
+            [hole["project_id"], hole["activity_id"], number]):
+        raise ApiError(409, "NAME_TAKEN", f"Hole {number} already exists in this project.")
+    g.db.update("holes", hid, {"hole_number": number, "version": hole["version"] + 1,
+                               "updated_by": g.user["id"], "updated_at": now()})
+    emit(g.db, g.user, "renamed", f"Renamed {hole['hole_number']} to {number}", project_id=project["id"],
+         hole_id=hid, target_path=hole_path(g.db, {**hole, "hole_number": number}))
+    return jsonify(serialize_hole(g.db, g.db.one("SELECT * FROM holes WHERE id = ?", [hid])))
+
+
+@bp.delete("/holes/<hid>")
+@login_required
+def delete(hid: str):
+    hole, project = require_hole(hid, "edit")
+    if hole["state"] == "locked":
+        raise ApiError(423, "LOCKED", "Locked holes cannot be deleted.")
+    if request.args.get("confirm") != hole["hole_number"]:
+        raise ApiError(422, "CONFIRM_MISMATCH", "Type the hole number to confirm.")
+    path = hole_path(g.db, hole)
+    g.db.execute("DELETE FROM table_rows WHERE hole_id = ?", [hid])
+    g.db.execute("DELETE FROM files WHERE hole_id = ?", [hid])
+    g.db.execute("DELETE FROM holes WHERE id = ?", [hid])
+    emit(g.db, g.user, "deleted", f"Deleted {hole['hole_number']}", project_id=project["id"], target_path=path)
+    return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------- header file fields
+@bp.post("/holes/<hid>/files/<field_id>")
+@login_required
+def upload(hid: str, field_id: str):
+    hole, _ = require_hole(hid, "edit")
+    _editable(hole)
+    f = request.files.get("file")
+    if not f:
+        raise ApiError(422, "INVALID", "Choose a file.")
+    data = f.read()
+    if len(data) > current_app.config["MAX_UPLOAD_MB"] * 1024 * 1024:
+        raise ApiError(413, "TOO_LARGE", "File is too large.")
+    g.db.execute("DELETE FROM files WHERE hole_id = ? AND field_id = ?", [hid, field_id])
+    rec = {"id": new_id(), "hole_id": hid, "field_id": field_id, "filename": f.filename or "file",
+           "mime": f.mimetype or "application/octet-stream", "size": len(data),
+           "sha256": hashlib.sha256(data).hexdigest(), "data": data, "expired": 0,
+           "created_by": g.user["id"], "created_at": now()}
+    g.db.insert("files", rec)
+    vals = loads(hole["header_values"], {})
+    vals[field_id] = rec["filename"]
+    g.db.update("holes", hid, {"header_values": dumps(vals), "version": hole["version"] + 1,
+                               "updated_by": g.user["id"], "updated_at": now()})
+    return jsonify(id=rec["id"], filename=rec["filename"], size=rec["size"]), 201
+
+
+@bp.delete("/holes/<hid>/files/<field_id>")
+@login_required
+def remove_file(hid: str, field_id: str):
+    hole, _ = require_hole(hid, "edit")
+    _editable(hole)
+    g.db.execute("DELETE FROM files WHERE hole_id = ? AND field_id = ?", [hid, field_id])
+    vals = loads(hole["header_values"], {})
+    vals.pop(field_id, None)
+    g.db.update("holes", hid, {"header_values": dumps(vals), "version": hole["version"] + 1,
+                               "updated_by": g.user["id"], "updated_at": now()})
+    return jsonify(ok=True)
+
+
+@bp.get("/files/<fid>")
+@login_required
+def download(fid: str):
+    f = g.db.one("SELECT * FROM files WHERE id = ?", [fid])
+    if not f:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    if f["hole_id"]:
+        require_hole(f["hole_id"])
+    else:
+        job = g.db.one("SELECT * FROM jobs WHERE output_file_id = ? OR log_file_id = ?", [fid, fid])
+        if not job or (job["created_by"] != g.user["id"] and not g.user["is_admin"]):
+            raise ApiError(404, "NOT_FOUND", "Not found.")
+    if f["expired"]:
+        raise ApiError(410, "EXPIRED", "This file has expired.")
+    safe = f["filename"].replace('"', "")
+    return Response(blob(f["data"]), mimetype=f["mime"] or "application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}"'})

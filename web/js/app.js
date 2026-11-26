@@ -1,0 +1,105 @@
+// App shell: sidebar, top bar, footer, hash router.
+import { html, render, useState, useEffect, Icon, Menu, Modal, Toasts, Field, api, session, navigate, useRoute, toast, toastError } from "./lib.js";
+import { HomePage } from "./pages/home.js";
+import { ProjectsPage } from "./pages/projects.js";
+import { DrillHolesPage } from "./pages/drillholes.js";
+import { HolePage } from "./pages/hole.js";
+import { EventsPage } from "./pages/events.js";
+import { ExportTemplatesPage, ReportingPage, AccountPage, NotFound } from "./pages/misc.js";
+import { SettingsRouter } from "./pages/settings.js";
+
+const NAV = [
+  { href: "/home", label: "Home", icon: "home", match: /^\/home/ },
+  { href: "/projects", label: "Projects", icon: "folder", match: /^\/(projects|holes)/ },
+  { href: "/data/export-templates", label: "Export Templates", icon: "file", match: /^\/data/ },
+  { href: "/reporting", label: "Reporting", icon: "chart", match: /^\/reporting/ },
+  { href: "/events", label: "Events", icon: "bell", match: /^\/events/ },
+  { href: "/configuration", label: "Site Settings", icon: "cog", match: /^\/configuration/, admin: true },
+];
+
+function Login({ onLogin }) {
+  const [email, setEmail] = useState(""); const [pw, setPw] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault(); setBusy(true); setErr("");
+    try { const r = await api.post("/auth/login", { email, password: pw }); session.token = r.token; onLogin(r.user); }
+    catch (ex) { setErr(ex.message); setBusy(false); }
+  };
+  return html`<div class="login"><form class="modal" onSubmit=${submit}>
+    <div class="brand"><img src="favicon.svg" width="32" alt="" />CoreBase</div>
+    <div class="mb"><div class="muted">Sign in to continue</div>
+      ${err && html`<div class="errbox">${err}</div>`}
+      <${Field} label="Email"><input type="email" autocomplete="username" required value=${email} onInput=${(e) => setEmail(e.target.value)} autofocus /></${Field}>
+      <${Field} label="Password"><input type="password" autocomplete="current-password" required value=${pw} onInput=${(e) => setPw(e.target.value)} /></${Field}>
+    </div>
+    <div class="mf"><span class="small muted">Proof of concept build</span><button class="btn primary" disabled=${busy}>Sign In</button></div>
+  </form></div>`;
+}
+
+function Feedback({ onClose }) {
+  const [text, setText] = useState("");
+  return html`<${Modal} title="Leave Feedback" icon="msg" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button>
+    <button class="btn primary" disabled=${!text.trim()} onClick=${() => { onClose(); toast("Thanks — your feedback was recorded."); }}>Send</button>`}>
+    <${Field} label="What should we improve?"><textarea rows="5" value=${text} onInput=${(e) => setText(e.target.value)} /></${Field}>
+  </${Modal}>`;
+}
+
+function Shell({ user, onLogout, children, path }) {
+  const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem("corebase.nav") === "c"; } catch { return false; } });
+  const [fb, setFb] = useState(false);
+  const toggle = () => { const v = !collapsed; setCollapsed(v); try { localStorage.setItem("corebase.nav", v ? "c" : ""); } catch { /* */ } };
+  return html`<div class=${"shell" + (collapsed ? " collapsed" : "")}>
+    <nav class="sidebar" aria-label="Main">
+      <a class="logo" href="#/home"><img src="favicon.svg" alt="" /><span>CoreBase</span></a>
+      <div class="nav">${NAV.filter((n) => !n.admin || user.isAdmin).map((n) => html`
+        <a href=${"#" + n.href} class=${n.match.test(path) ? "active" : ""} title=${n.label}><span class="tile"><${Icon} name=${n.icon} /></span><span class="lbl">${n.label}</span></a>`)}</div>
+      <div class="bottom nav"><a onClick=${() => setFb(true)} title="Leave Feedback"><span class="tile"><${Icon} name="msg" /></span><span class="lbl">Leave Feedback</span></a></div>
+    </nav>
+    <header class="topbar">
+      <button class="iconbtn" aria-label="Collapse menu" onClick=${toggle}><${Icon} name="menu" /></button>
+      <span class="spacer"></span>
+      <button class="iconbtn" aria-label="Notifications" title="Notifications" onClick=${() => navigate("/events")}><${Icon} name="bell" /></button>
+      <button class="iconbtn" aria-label="What's New" title="What's New" onClick=${() => toast("What's New: CoreBase POC — drill holes, interval logging, import and export.")}><${Icon} name="gift" /></button>
+      <${Menu} items=${[{ label: "Account", icon: "user", onClick: () => navigate("/account") },
+        user.isAdmin && { label: "Settings", icon: "cog", onClick: () => navigate("/configuration") }, "-",
+        { label: "Logout", icon: "logout", onClick: onLogout }]}
+        trigger=${(t) => html`<div class="userblock" onClick=${t} role="button" aria-label="Account menu"><span class="avatar">${user.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>
+          <div><div class="nm">${user.name}</div><div class="rl">${user.isAdmin ? "ADMIN" : user.userType === "reviewer" ? "REVIEWER" : "USER"}</div></div><${Icon} name="chevd" size="14" /></div>`} />
+      <button class="iconbtn" aria-label="Apps" title="Apps & help" onClick=${() => window.open("https://github.com/sudip686/corebase#readme", "_blank")}><${Icon} name="grid" /></button>
+    </header>
+    <main class="main">${children}</main>
+    <footer class="footer">© ${new Date().getFullYear()} CoreBase · build ${user.build || "local"}</footer>
+    ${fb && html`<${Feedback} onClose=${() => setFb(false)} />`}
+  </div>`;
+}
+
+function route(path, query, user) {
+  let m;
+  if (path === "/home" || path === "/") return html`<${HomePage} user=${user} />`;
+  if (path === "/projects") return html`<${ProjectsPage} user=${user} />`;
+  if ((m = path.match(/^\/projects\/([^/]+)(\/drillhole)?$/))) return html`<${DrillHolesPage} key=${m[1]} projectId=${m[1]} user=${user} />`;
+  if ((m = path.match(/^\/holes\/([^/]+)$/))) return html`<${HolePage} key=${m[1]} holeId=${m[1]} sheet=${query.sheet || "header"} user=${user} />`;
+  if (path === "/events") return html`<${EventsPage} tab=${query.tab || "events"} user=${user} />`;
+  if (path.startsWith("/data")) return html`<${ExportTemplatesPage} />`;
+  if (path.startsWith("/reporting")) return html`<${ReportingPage} tab=${query.tab || "qaqc"} />`;
+  if (path === "/account") return html`<${AccountPage} user=${user} />`;
+  if (path.startsWith("/configuration")) return user.isAdmin ? html`<${SettingsRouter} path=${path} query=${query} user=${user} />` : html`<${NotFound} />`;
+  return html`<${NotFound} />`;
+}
+
+function App() {
+  const [user, setUser] = useState(undefined);
+  const { path, query } = useRoute();
+  useEffect(() => {
+    if (!session.token) { setUser(null); return; }
+    api.get("/me").then((u) => { session.user = u; setUser(u); }, () => { session.token = null; setUser(null); });
+  }, []);
+  if (user === undefined) return html`<div class="boot">Loading CoreBase…</div>`;
+  if (!user || path === "/login") {
+    return html`<${Login} onLogin=${(u) => { session.user = u; setUser(u); if (path === "/login") navigate("/home"); }} /><${Toasts} />`;
+  }
+  const logout = () => { session.token = null; session.user = null; setUser(null); navigate("/login"); };
+  return html`<${Shell} user=${user} path=${path} onLogout=${logout}>${route(path, query, user)}</${Shell}><${Toasts} />`;
+}
+
+addEventListener("unhandledrejection", (e) => toastError(e.reason));
+render(html`<${App} />`, document.getElementById("app"));

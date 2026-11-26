@@ -1,0 +1,294 @@
+// SCR-05 Hole header + SCR-07 interval/depth/data table grid (AG Grid Community).
+import { html, useState, useEffect, useRef, useCallback, api, useLoad, Loading, ErrorBox, Icon, PageHead, Panel, Section, Menu, Modal, Field,
+  TypedDelete, navigate, toast, toastError, STATUS, STATE, fileUrl } from "../lib.js";
+import { ChangeState, RenameHole, ExportOptions, exportHoles, HoleProperties } from "./drillholes.js";
+
+const issueFor = (issues, fid) => (issues || []).filter((i) => i.field === fid);
+
+// ------------------------------------------------------------------ header form
+function HeaderField({ def, value, issues, lists, disabled, onCommit, file, holeId, onFile }) {
+  const [local, setLocal] = useState(value ?? "");
+  const focused = useRef(false);
+  const pick = useRef();
+  useEffect(() => { if (!focused.current) setLocal(value ?? ""); }, [value]);
+  const err = issues.map((i) => i.message).join(" · ");
+  const commit = (v) => { focused.current = false; if ((v ?? "") !== (value ?? "")) onCommit(def.id, v); };
+  const common = { disabled: disabled || def.read_only, "aria-label": def.name, onFocus: () => { focused.current = true; } };
+  let input;
+  if (def.type === "list") {
+    const opts = (lists[def.list_id] || []).filter((o) => o.active || o.value === value);
+    input = html`<select ...${common} value=${local} onChange=${(e) => { setLocal(e.target.value); commit(e.target.value); }}>
+      <option value="">${def.name}</option>${opts.map((o) => html`<option value=${o.value}>${o.value}${o.description ? " – " + o.description : ""}</option>`)}</select>`;
+  } else if (def.type === "checkbox") {
+    input = html`<label class="check"><input type="checkbox" ...${common} checked=${!!value} onChange=${(e) => commit(e.target.checked)} />${def.name}</label>`;
+  } else if (def.type === "date") {
+    input = html`<input type="date" ...${common} value=${local} onInput=${(e) => setLocal(e.target.value)} onBlur=${(e) => commit(e.target.value)} />`;
+  } else if (def.type === "file") {
+    input = html`<div class="row">${file ? html`<a href=${fileUrl(file.id)}><${Icon} name="file" size="14" /> ${file.filename}</a>
+        ${!disabled && html`<button class="iconbtn" aria-label="Remove file" onClick=${() => onFile(def.id, null)}><${Icon} name="x" size="14" /></button>`}`
+      : html`<button class="btn" disabled=${disabled} onClick=${() => pick.current.click()}><${Icon} name="upload" />Add file(s)</button>`}
+      <input type="file" hidden ref=${pick} onChange=${(e) => e.target.files[0] && onFile(def.id, e.target.files[0])} /></div>`;
+  } else {
+    input = html`<input type="text" inputmode=${def.type === "numeric" ? "decimal" : "text"} placeholder=${def.name} ...${common} value=${local}
+      onInput=${(e) => setLocal(e.target.value)} onBlur=${(e) => commit(e.target.value)} onKeyDown=${(e) => e.key === "Enter" && e.target.blur()} />`;
+  }
+  return html`<${Field} label=${def.type === "checkbox" ? "" : def.name} required=${def.required} error=${err}>${input}</${Field}>`;
+}
+
+function HeaderForm({ hole, setHole, editable }) {
+  const [saving, setSaving] = useState("");
+  const fields = hole.bundle.header.fields;
+  const queue = useRef(Promise.resolve());
+  const ver = useRef(hole.version);
+  useEffect(() => { ver.current = hole.version; }, [hole.version]);
+  const commit = (fid, v) => {
+    setSaving("Saving…");
+    queue.current = queue.current.then(() => api.patch(`/holes/${hole.id}/header`, { values: { [fid]: v }, version: ver.current })
+      .then((r) => { ver.current = r.hole.version; setHole((h) => ({ ...h, ...r.hole, headerIssues: r.headerIssues })); setSaving("All changes saved"); },
+        (e) => { setSaving(""); toastError(e); if (e.status === 409) location.reload(); }));
+  };
+  const onFile = async (fid, f) => {
+    try {
+      if (f) { const fd = new FormData(); fd.append("file", f); await api.post(`/holes/${hole.id}/files/${fid}`, fd); }
+      else await api.del(`/holes/${hole.id}/files/${fid}`);
+      setHole(await api.get(`/holes/${hole.id}`));
+    } catch (e) { toastError(e); }
+  };
+  const sections = [];
+  for (const f of fields) { const s = f.section || "Section"; let g = sections.find((x) => x.name === s); if (!g) sections.push(g = { name: s, fields: [] }); g.fields.push(f); }
+  return html`<div style="display:flex;flex-direction:column;gap:12px">
+    <div class="saving" aria-live="polite">${saving}</div>
+    ${sections.map((s) => html`<div><div class="section-title">${s.name}</div><div class="section-block"><div class="form-grid">
+      ${s.fields.map((f) => html`<${HeaderField} key=${f.id} def=${f} value=${hole.headerValues[f.id]} issues=${issueFor(hole.headerIssues, f.id)}
+        lists=${hole.bundle.lists} disabled=${!editable} onCommit=${commit} file=${hole.files[f.id]} holeId=${hole.id} onFile=${onFile} />`)}</div></div></div>`)}
+    ${!fields.length && html`<div class="muted">This activity has no header fields.</div>`}
+  </div>`;
+}
+
+// ------------------------------------------------------------------ table grid
+const BLANK = "__blank__";
+let tmpSeq = 0;
+
+function CreateRows({ table, hole, onClose, onDone }) {
+  const actual = Object.entries(hole.headerValues).find(([k]) => /actual depth/i.test(hole.bundle.header.fields.find((f) => f.id === k)?.name || ""))?.[1] || "";
+  const [s, setS] = useState("0"); const [e, setE] = useState(String(actual)); const [i, setI] = useState("1");
+  const valid = s !== "" && e !== "" && i !== "" && +e > +s && +i > 0;
+  const go = () => api.post(`/holes/${hole.id}/tables/${table.id}/rows/generate`, { start: s, end: e, interval: i }).then((r) => { onDone(r); onClose(); toast("Rows created"); }, toastError);
+  return html`<${Modal} title="Create Rows" icon="rows" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!valid} onClick=${go}>Create Rows</button>`}>
+    <${Field} label="Start Depth" required><input inputmode="decimal" value=${s} onInput=${(x) => setS(x.target.value)} /></${Field}>
+    <${Field} label="End Depth" required><input inputmode="decimal" value=${e} onInput=${(x) => setE(x.target.value)} /></${Field}>
+    <${Field} label="Interval" required><input inputmode="decimal" value=${i} onInput=${(x) => setI(x.target.value)} /></${Field}>
+  </${Modal}>`;
+}
+
+function JumpToDepth({ onClose, onJump }) {
+  const [d, setD] = useState("");
+  return html`<${Modal} title="Jump to Depth" icon="jump" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${d === ""} onClick=${() => { onJump(+d); onClose(); }}>Jump</button>`}>
+    <${Field} label="Depth"><input autofocus inputmode="decimal" value=${d} onInput=${(e) => setD(e.target.value)} /></${Field}></${Modal}>`;
+}
+
+function toCsv(rows) { return rows.map((r) => r.map((v) => (/[",\r\n]/.test(v ?? "") ? `"${String(v).replace(/"/g, '""')}"` : v ?? "")).join(",")).join("\r\n"); }
+
+function TableGrid({ hole, table, editable, onState, state }) {
+  const box = useRef(); const grid = useRef(); const latest = useRef(state); const onlyErrors = useRef(false);
+  latest.current = state;
+  const interval = table.rule_type === "interval", depth = table.rule_type === "depth";
+  const lists = hole.bundle.lists;
+
+  const rowsWithBlank = (st) => {
+    const rows = st.rows.map((r) => ({ ...r }));
+    if (editable) {
+      const last = rows[rows.length - 1];
+      rows.push({ id: BLANK, from: interval && last ? last.to : "", to: "", values: {}, issues: [], blank: true });
+    }
+    return rows;
+  };
+
+  // Saves are serialised. Edits made to the blank row before its create returns are routed to the
+  // row that create made (blankGen/blankMap), so fast typing never creates duplicate rows.
+  const queue = useRef(Promise.resolve()); const blankGen = useRef(0); const blankMap = useRef({}); const versions = useRef({});
+  const save = useCallback((row, gen) => {
+    const snapshot = { from: row.from ?? "", to: row.to ?? "", values: { ...(row.values || {}) } };
+    queue.current = queue.current.then(async () => {
+      let id = row.id;
+      if (id === BLANK && blankMap.current[gen]) id = blankMap.current[gen];
+      const up = { ...snapshot };
+      const tmp = "tmp" + ++tmpSeq;
+      if (id === BLANK) up.id = tmp; else { up.id = id; if (versions.current[id] != null) up.version = versions.current[id]; }
+      try {
+        const st = await api.post(`/holes/${hole.id}/tables/${table.id}/rows/batch`, { upserts: [up] });
+        st.rows.forEach((r) => { versions.current[r.id] = r.version; });
+        if (id === BLANK && st.idMap?.[tmp]) { blankMap.current[gen] = st.idMap[tmp]; blankGen.current++; }
+        onState(st);
+      } catch (e) { toastError(e); onState({ ...latest.current }); }
+    });
+  }, [hole.id, table.id]);
+  useEffect(() => { state.rows.forEach((r) => { if (versions.current[r.id] == null || versions.current[r.id] < r.version) versions.current[r.id] = r.version; }); }, [state]);
+
+  useEffect(() => {
+    const issueClass = (field, sev) => (p) => (p.data?.issues || []).some((i) => i.field === field && (sev === "error" ? i.severity !== "warning" : i.severity === "warning"));
+    const tip = (field) => (p) => (p.data?.issues || []).filter((i) => i.field === field).map((i) => i.message).join("\n") || null;
+    const depthCol = (field, name) => ({ headerName: name + " *", colId: field, field, pinned: "left", width: 100, editable, type: "rightAligned",
+      cellClassRules: { "cell-error": issueClass(field, "error"), "cell-warning": issueClass(field, "warning") }, tooltipValueGetter: tip(field) });
+    const fixed = [{ headerName: "", valueGetter: (p) => (p.data.blank ? "" : p.node.rowIndex + 1), width: 60, pinned: "left", editable: false,
+      checkboxSelection: (p) => !p.data.blank && editable, cellClass: "cell-ro", suppressMovable: true }];
+    if (interval) {
+      fixed.push(depthCol("from", "From"), depthCol("to", "To"),
+        { headerName: "Thickness", colId: "thickness", width: 100, pinned: "left", editable: false, cellClass: "cell-ro", type: "rightAligned",
+          valueGetter: (p) => { const f = parseFloat(p.data.from), t = parseFloat(p.data.to); return isFinite(f) && isFinite(t) ? +(t - f).toFixed(6) : ""; } });
+    } else if (depth) fixed.push(depthCol("from", "Depth"));
+    const cols = table.columns.map((c) => {
+      const d = { headerName: c.name + (c.required ? " *" : ""), colId: c.id, editable: editable && !c.read_only, minWidth: 130, flex: 1,
+        valueGetter: (p) => p.data.values?.[c.id] ?? (c.type === "checkbox" ? false : ""),
+        valueSetter: (p) => { p.data.values = { ...(p.data.values || {}), [c.id]: p.newValue }; return true; },
+        cellClassRules: { "cell-error": issueClass(c.id, "error"), "cell-warning": issueClass(c.id, "warning"), "cell-ro": () => !!c.read_only }, tooltipValueGetter: tip(c.id) };
+      if (c.type === "list") {
+        const opts = (lists[c.list_id] || []).filter((o) => o.active);
+        Object.assign(d, { cellEditor: "agSelectCellEditor", cellEditorParams: { values: ["", ...opts.map((o) => o.value)] },
+          cellStyle: (p) => { const o = opts.find((x) => x.value === p.value); return o?.colour ? { borderLeft: `4px solid ${o.colour}` } : null; } });
+      } else if (c.type === "checkbox") Object.assign(d, { cellDataType: "boolean", cellEditor: "agCheckboxCellEditor", cellRenderer: "agCheckboxCellRenderer" });
+      else if (c.type === "date") Object.assign(d, { cellDataType: "dateString", cellEditor: "agDateStringCellEditor" });
+      else if (c.type === "numeric") Object.assign(d, { type: "rightAligned", cellDataType: "text" });
+      else d.cellDataType = "text";
+      return d;
+    });
+    const groups = interval || depth ? [...fixed, { headerName: table.label || table.name, children: cols }] : [...fixed, ...cols];
+    grid.current = agGrid.createGrid(box.current, {
+      columnDefs: groups, rowData: rowsWithBlank(latest.current), getRowId: (p) => p.data.id,
+      defaultColDef: { resizable: true, sortable: false, suppressHeaderMenuButton: true },
+      rowSelection: "multiple", suppressRowClickSelection: true, singleClickEdit: false, stopEditingWhenCellsLoseFocus: true,
+      enterNavigatesVerticallyAfterEdit: true, tooltipShowDelay: 200, undoRedoCellEditing: true,
+      rowClassRules: { "blank-row": (p) => !!p.data.blank },
+      isExternalFilterPresent: () => onlyErrors.current, doesExternalFilterPass: (n) => (n.data.issues || []).length > 0,
+      onCellValueChanged: (p) => { if (p.oldValue === p.newValue) return; save(p.data, blankGen.current); },
+      onSelectionChanged: () => onState({ ...latest.current, _sel: grid.current.getSelectedRows().map((r) => r.id) }, true),
+    });
+    return () => grid.current?.destroy();
+  }, [table.id, editable]);
+
+  useEffect(() => { grid.current?.setGridOption("rowData", rowsWithBlank(state)); }, [state]);
+
+  TableGrid.api = {
+    errorsOnly(v) { onlyErrors.current = v; grid.current.onFilterChanged(); },
+    nextError(dir) {
+      const rows = []; grid.current.forEachNodeAfterFilterAndSort((n) => rows.push(n));
+      const cur = grid.current.getFocusedCell()?.rowIndex ?? -1;
+      const list = dir > 0 ? rows.filter((n) => n.rowIndex > cur) : rows.filter((n) => n.rowIndex < cur).reverse();
+      const hit = list.find((n) => (n.data.issues || []).length);
+      if (hit) { grid.current.ensureIndexVisible(hit.rowIndex, "middle"); grid.current.setFocusedCell(hit.rowIndex, hit.data.issues[0].field); } else toast("No more errors in this direction.");
+    },
+    jump(d) {
+      let idx = -1; grid.current.forEachNode((n) => { if (idx < 0 && !n.data.blank && parseFloat(n.data.to || n.data.from) >= d) idx = n.rowIndex; });
+      if (idx < 0) return toast("No interval at that depth.");
+      grid.current.ensureIndexVisible(idx, "middle"); grid.current.setFocusedCell(idx, "from");
+    },
+    csv() {
+      const head = ["Hole Number", ...(interval ? ["From", "To"] : depth ? ["Depth"] : []), ...table.columns.map((c) => c.name)];
+      const rows = latest.current.rows.map((r) => [hole.holeNumber, ...(interval ? [r.from, r.to] : depth ? [r.from] : []), ...table.columns.map((c) => String(r.values[c.id] ?? ""))]);
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + toCsv([head, ...rows])], { type: "text/csv" }));
+      a.download = `${hole.holeNumber} - ${table.name}.csv`; a.click();
+    },
+  };
+  return html`<div ref=${box} class="ag-theme-quartz gridbox"></div>`;
+}
+
+function TableView({ hole, table, editable, reason, panel }) {
+  const st = useLoad(() => api.get(`/holes/${hole.id}/tables/${table.id}`), [hole.id, table.id]);
+  const [modal, setModal] = useState(null); const [errorsOnly, setErrorsOnly] = useState(false);
+  const [sel, setSel] = useState([]);
+  if (st.loading && !st.data) return html`<${Loading} />`;
+  if (st.error) return html`<${ErrorBox} error=${st.error} />`;
+  const onState = (s, selOnly) => { if (selOnly) { setSel(s._sel || []); return; } const { _sel, ...rest } = s; st.setData(rest); };
+  const del = () => api.post(`/holes/${hole.id}/tables/${table.id}/rows/batch`, { deletes: sel }).then((s) => { st.setData(s); setSel([]); toast(`Deleted ${sel.length} row(s)`); }, toastError);
+  const sum = st.data.summary;
+  const ga = { nextError: (d) => TableGrid.api?.nextError(d), errorsOnly: (v) => TableGrid.api?.errorsOnly(v), jump: (d) => TableGrid.api?.jump(d), csv: () => TableGrid.api?.csv() };
+  const yes = (b) => (b ? "Yes" : "No");
+  return html`<div class="page" style="gap:0">
+    <div style="flex:1;display:flex;flex-direction:column;gap:8px;min-width:0">
+      ${reason && html`<div class="notice">${reason}</div>`}
+      <div class="toolbar">
+        <button class="iconbtn" title="Previous error" aria-label="Previous error" onClick=${() => ga.nextError(-1)}><${Icon} name="chevl" /></button>
+        <span class=${"small " + (sum.errors ? "req" : "muted")}>${sum.errors} error${sum.errors === 1 ? "" : "s"}</span>
+        <button class="iconbtn" title="Next error" aria-label="Next error" onClick=${() => ga.nextError(1)}><${Icon} name="chevr" /></button>
+        <label class="check small"><input type="checkbox" checked=${errorsOnly} onChange=${(e) => { setErrorsOnly(e.target.checked); ga.errorsOnly(e.target.checked); }} />Show only rows with errors</label>
+        <span class="spacer"></span>
+        ${editable && sel.length > 0 && html`<button class="btn" onClick=${del}><${Icon} name="trash" />Delete ${sel.length} row${sel.length === 1 ? "" : "s"}</button>`}
+      </div>
+      <${TableGrid} hole=${hole} table=${table} editable=${editable} state=${st.data} onState=${onState} />
+    </div>
+    <${Panel} title="TABLE PROPERTIES" open=${panel}>
+      <${Section} title=${table.name}><dl><dt>Description</dt><dd>${table.description || "—"}</dd><dt>Table Type</dt><dd>${{ interval: "Interval", depth: "Depth", data: "Data" }[table.rule_type]}</dd></dl></${Section}>
+      <${Section} title="Table Data"><dl><dt>Status</dt><dd>${STATUS[hole.status]}</dd><dt>Row Count</dt><dd>${sum.rowCount}</dd><dt>Total Depth</dt><dd>${sum.totalDepth || "—"}</dd></dl>
+        <div class="row"><button class="iconbtn" title="Download" aria-label="Download" onClick=${() => ga.csv()}><${Icon} name="download" /></button>
+          <button class="iconbtn" title="Create Rows" aria-label="Create Rows" disabled=${!editable || table.rule_type !== "interval"} onClick=${() => setModal("create")}><${Icon} name="rows" /></button>
+          <button class="iconbtn" title="Copy Rows (planned M2)" aria-label="Copy Rows" disabled><${Icon} name="copy" /></button>
+          <button class="iconbtn" title="Jump to Depth" aria-label="Jump to Depth" disabled=${table.rule_type === "data"} onClick=${() => setModal("jump")}><${Icon} name="jump" /></button></div></${Section}>
+      <${Section} title="Table Validations"><dl><dt>Linked to Litho</dt><dd>${yes(table.special_type === "lithology")}</dd><dt>Allow Gaps</dt><dd>${yes(table.allow_gaps)}</dd>
+        <dt>Allow Overlaps</dt><dd>${yes(table.allow_overlaps)}</dd><dt>Allow Duplicates</dt><dd>${yes(table.allow_duplicates)}</dd>
+        <dt>Errors</dt><dd class=${sum.errors ? "req" : ""}>${sum.errors}</dd><dt>Warnings</dt><dd>${sum.warnings}</dd></dl></${Section}>
+    </${Panel}>
+    ${modal === "create" && html`<${CreateRows} table=${table} hole=${hole} onClose=${() => setModal(null)} onDone=${(s) => st.setData(s)} />`}
+    ${modal === "jump" && html`<${JumpToDepth} onClose=${() => setModal(null)} onJump=${(d) => ga.jump(d)} />`}
+  </div>`;
+}
+
+// ------------------------------------------------------------------ page
+function SheetSwitcher({ hole, sheet, tables }) {
+  const [open, setOpen] = useState(false); const [q, setQ] = useState("");
+  const items = [{ id: "header", name: "Header" }, ...tables.map((t) => ({ id: t.id, name: t.name, badge: t.special_type !== "none" ? t.special_type.toUpperCase() : "" }))];
+  const cur = items.find((i) => i.id === sheet) || items[0];
+  return html`<span class="menu-wrap"><button class="btn text" style="font-size:20px;font-weight:600;color:var(--c-text);padding:0 4px" onClick=${() => setOpen(!open)}>
+    ${hole.holeNumber} / ${cur.name}<${Icon} name="chevd" /></button>
+    ${open && html`<div class="menu left" style="min-width:260px"><div style="padding:6px 8px"><input placeholder="Search" style="width:100%" value=${q} onInput=${(e) => setQ(e.target.value)} autofocus /></div>
+      ${items.filter((i) => i.name.toLowerCase().includes(q.toLowerCase())).map((i) => html`<button onClick=${() => { setOpen(false); navigate(`/holes/${hole.id}?sheet=${i.id}`); }}>
+        ${i.name}${i.badge && html`<span class="badge special">${i.badge}</span>`}</button>`)}</div>`}</span>`;
+}
+
+export function HolePage({ holeId, sheet }) {
+  const ld = useLoad(() => api.get(`/holes/${holeId}`), [holeId]);
+  const [editMode, setEditMode] = useState(true); const [panel, setPanel] = useState(true); const [modal, setModal] = useState(null);
+  if (ld.loading && !ld.data) return html`<${Loading} />`;
+  if (ld.error) return html`<div class="page-body"><${ErrorBox} error=${ld.error} /></div>`;
+  const hole = ld.data; const setHole = (h) => ld.setData(typeof h === "function" ? h : h);
+  const tables = hole.bundle.tables; const table = tables.find((t) => t.id === sheet);
+  const canWrite = hole.role !== "reader"; const active = hole.state === "active";
+  const headerEditable = canWrite && active && editMode;
+  const tableEditable = headerEditable && hole.status === "in_progress";
+  const reason = !canWrite ? "You have read-only access to this project." : !active ? `This hole is ${STATE[hole.state]} and is read-only.`
+    : hole.status !== "in_progress" ? "Set the Status to In Progress to edit tables." : !editMode ? "Turn on edit mode to make changes." : "";
+  const headerOk = !(hole.headerIssues || []).length;
+  const setStatus = (s) => api.post(`/holes/${hole.id}/status`, { status: s }).then((h) => { ld.setData({ ...hole, ...h }); toast(`Status changed to ${STATUS[s]}`); }, toastError);
+  const project = { id: hole.projectId, name: hole.projectName };
+  return html`<div class="page"><div class="page-body">
+    <${PageHead} crumbs=${[{ label: "Projects", href: "/projects" }, { label: hole.projectName, href: `/projects/${hole.projectId}/drillhole` }, { label: "Drill Holes", href: `/projects/${hole.projectId}/drillhole` },
+      { label: hole.activityName }, { label: hole.holeNumber }]}
+      title=${html`<${SheetSwitcher} hole=${hole} sheet=${table ? table.id : "header"} tables=${tables} />
+        ${hole.state !== "active" && html`<span class=${"badge " + hole.state}>${hole.state.toUpperCase()}</span>`}
+        <${Menu} left items=${[{ label: "Edit Name", icon: "edit", disabled: !canWrite || !active, onClick: () => setModal("rename") },
+          { label: "Change State", icon: "state", disabled: !canWrite, onClick: () => setModal("state") },
+          { label: "Export", icon: "download", onClick: () => setModal("export") },
+          { label: "Clone", icon: "copy", disabled: true, title: "Planned for M2", onClick: () => {} },
+          { label: "Delete", icon: "trash", disabled: !canWrite || hole.state === "locked", onClick: () => setModal("delete") }]} />`}
+      right=${html`<div class="row" style="margin-left:auto">
+        ${!active || !canWrite ? html`<span class="iconbtn" title="Read only"><${Icon} name="eye" /></span>`
+          : html`<button class=${"iconbtn" + (editMode ? " on" : "")} title="Edit mode" aria-pressed=${editMode} onClick=${() => setEditMode(!editMode)}><${Icon} name="edit" /></button>`}
+        <button class="iconbtn" title="Open Striplog (planned M4)" disabled><${Icon} name="striplog" /></button>
+        <${Menu} items=${[{ label: "New", onClick: () => setStatus("new"), disabled: hole.status === "new" },
+          { label: "In Progress", onClick: () => setStatus("in_progress"), disabled: hole.status === "in_progress" || !headerOk,
+            title: headerOk ? "" : "Complete the required header fields first" }]}
+          trigger=${(t) => html`<button class="btn" disabled=${!canWrite || !active} onClick=${t}><span class=${"status " + hole.status}>${STATUS[hole.status]}</span><${Icon} name="chevd" size="14" /></button>`} />
+        <button class="iconbtn" aria-label="Toggle properties" onClick=${() => setPanel(!panel)}><${Icon} name=${panel ? "chevr" : "chevl"} /></button></div>`} />
+    ${table ? html`<${TableView} key=${table.id} hole=${hole} table=${table} editable=${tableEditable} reason=${reason} panel=${panel} />`
+      : html`<div class="page" style="gap:0"><div style="flex:1;min-width:0">
+          ${!headerEditable && reason && !reason.startsWith("Set the Status") && html`<div class="notice" style="margin-bottom:8px">${reason}</div>`}
+          <${HeaderForm} hole=${hole} setHole=${setHole} editable=${headerEditable} /></div>
+        <${Panel} open=${panel}><${HoleProperties} hole=${hole} project=${project} />
+          <${Section} title="Tables">${tables.map((t) => html`<a href=${`#/holes/${hole.id}?sheet=${t.id}`}>${t.name}</a>`)}</${Section}></${Panel}></div>`}
+  </div>
+  ${modal === "rename" && html`<${RenameHole} hole=${hole} onClose=${() => setModal(null)} onDone=${() => ld.reload()} />`}
+  ${modal === "state" && html`<${ChangeState} holes=${[hole]} onClose=${() => setModal(null)} onDone=${() => ld.reload()} />`}
+  ${modal === "export" && html`<${ExportOptions} count=${1} onClose=${() => setModal(null)} onExport=${(o) => exportHoles(hole.projectId, [hole.id], o)} />`}
+  ${modal === "delete" && html`<${TypedDelete} title="Delete Drill Hole" what="drill hole" name=${hole.holeNumber} onClose=${() => setModal(null)}
+    onConfirm=${() => api.del(`/holes/${hole.id}?confirm=${encodeURIComponent(hole.holeNumber)}`).then(() => { toast(`Deleted ${hole.holeNumber}`); navigate(`/projects/${hole.projectId}/drillhole`); })} />`}
+  </div>`;
+}

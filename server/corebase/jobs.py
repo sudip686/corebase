@@ -1,0 +1,373 @@
+"""In-process background jobs (ADR-017): CSV import and drill-hole export.
+
+A daemon thread polls the `jobs` table. A job is claimed with a conditional UPDATE so only
+one runner executes it; an import commits in one transaction, so a restart mid-job simply
+re-runs it without duplicates (E09-S08/S09).
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import logging
+import re
+import threading
+import time
+import traceback
+import zipfile
+from datetime import datetime, timedelta, timezone
+
+from .db import Session, blob, dumps, loads, new_id, now
+from .domain import validation as V
+from .services import activity_bundle, emit, list_values_map, rows_for
+
+log = logging.getLogger("corebase.jobs")
+MAX_ATTEMPTS = 3
+
+
+# ---------------------------------------------------------------- naming helpers
+def stamp(dt: datetime | None = None) -> str:
+    """yyyyMMdd h-mm-ss AM/PM (reference job name format)."""
+    dt = dt or datetime.now()
+    hour = dt.hour % 12 or 12
+    return f"{dt:%Y%m%d} {hour}-{dt:%M-%S} {'AM' if dt.hour < 12 else 'PM'}"
+
+
+def job_name(project_name: str, kind: str) -> str:
+    return f"{project_name} - {stamp()} Drill hole {kind}"
+
+
+def store_file(db: Session, filename: str, data: bytes, mime: str, user_id: str | None) -> str:
+    fid = new_id()
+    db.insert("files", {"id": fid, "hole_id": None, "field_id": None, "filename": filename, "mime": mime,
+                        "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "data": data,
+                        "expired": 0, "created_by": user_id, "created_at": now()})
+    return fid
+
+
+# ---------------------------------------------------------------- runner
+def start_runner(app) -> None:
+    def loop():
+        db = app.extensions["db"]
+        s = Session(db)
+        try:
+            s.execute("UPDATE jobs SET status = 'queued' WHERE status = 'running' AND attempts < ?", [MAX_ATTEMPTS])
+            s.commit()
+        finally:
+            s.close()
+        while True:
+            try:
+                if not run_pending(app):
+                    time.sleep(1.0)
+            except Exception:  # pragma: no cover - keep the thread alive
+                log.exception("job runner loop failed")
+                time.sleep(5)
+
+    t = threading.Thread(target=loop, name="corebase-jobs", daemon=True)
+    t.start()
+
+
+def run_pending(app) -> bool:
+    """Run one queued job if there is one. Returns True if a job ran."""
+    db = app.extensions["db"]
+    s = Session(db)
+    try:
+        expire_files(s)
+        s.commit()
+        job = s.one("SELECT * FROM jobs WHERE status = 'queued' ORDER BY created_at LIMIT 1")
+        if not job:
+            return False
+        claimed = s.execute("UPDATE jobs SET status = 'running', started_at = ?, attempts = attempts + 1 "
+                            "WHERE id = ? AND status = 'queued'", [now(), job["id"]])
+        s.commit()
+        if claimed != 1:
+            return True
+        job = s.one("SELECT * FROM jobs WHERE id = ?", [job["id"]])
+    finally:
+        s.close()
+
+    work = Session(db)
+    try:
+        handler = HANDLERS[job["type"]]
+        with app.app_context():
+            handler(work, job, app.config)
+        work.commit()
+    except Exception as e:  # job failed: roll back its work, record failure separately
+        work.rollback()
+        log.warning("job %s failed: %s", job["id"], e)
+        fail = Session(db)
+        try:
+            summary = getattr(e, "summary", None) or f"Unexpected error: {e}"
+            upd = {"status": "failed", "error_summary": summary, "finished_at": now(), "progress": 100}
+            log_csv = getattr(e, "log_csv", None)
+            if log_csv is None and not isinstance(e, JobError):
+                log_csv = "message\r\n" + traceback.format_exc().splitlines()[-1] + "\r\n"
+            if log_csv:
+                upd["log_file_id"] = store_file(fail, f"{job['name']} log.csv", log_csv.encode("utf-8-sig"),
+                                                "text/csv", job["created_by"])
+            fail.update("jobs", job["id"], upd)
+            user = fail.one("SELECT * FROM users WHERE id = ?", [job["created_by"]])
+            emit(fail, user, "job_failed", f"{job['name']} failed", project_id=job["project_id"], job_id=job["id"])
+            fail.commit()
+        finally:
+            fail.close()
+    finally:
+        work.close()
+    return True
+
+
+def expire_files(s: Session) -> None:
+    for j in s.all("SELECT id, output_file_id FROM jobs WHERE expires_at IS NOT NULL AND expires_at < ? "
+                   "AND status = 'succeeded'", [now()]):
+        if j["output_file_id"]:
+            s.execute("UPDATE files SET expired = 1, data = NULL WHERE id = ? AND expired = 0", [j["output_file_id"]])
+        s.execute("UPDATE jobs SET status = 'expired' WHERE id = ?", [j["id"]])
+
+
+class JobError(Exception):
+    def __init__(self, summary: str, log_csv: str | None = None):
+        super().__init__(summary)
+        self.summary = summary
+        self.log_csv = log_csv
+
+
+# ---------------------------------------------------------------- CSV helpers
+def norm(name: str) -> str:
+    n = re.sub(r"[^a-z0-9]", "", (name or "").lower())
+    return re.sub(r"(m|ft)$", "", n) if re.search(r"[_ ](m|ft)$", (name or "").lower()) else n
+
+
+HOLE_KEYS = {"holeid", "hole", "holenumber", "holeno", "bhid"}
+FROM_KEYS = {"from", "depthfrom", "fromdepth", "depth"}
+TO_KEYS = {"to", "depthto", "todepth"}
+
+
+def read_csv(data: bytes) -> list[list[str]]:
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("latin-1")
+    sample = text[:4096]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+        delim = dialect.delimiter
+    except csv.Error:
+        delim = ","
+    return [r for r in csv.reader(io.StringIO(text), delimiter=delim)]
+
+
+def write_csv(rows: list[list], quoting: str = "minimal") -> bytes:
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n",
+                   quoting=csv.QUOTE_ALL if quoting == "all" else csv.QUOTE_MINIMAL)
+    w.writerows(rows)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+# ---------------------------------------------------------------- import
+def run_import(db: Session, job: dict, cfg: dict) -> None:
+    p = loads(job["params"], {})
+    user = db.one("SELECT * FROM users WHERE id = ?", [job["created_by"]])
+    project = db.one("SELECT * FROM projects WHERE id = ?", [job["project_id"]])
+    bundle = activity_bundle(db, p["activityId"])
+    activity = db.one("SELECT * FROM activities WHERE id = ?", [p["activityId"]])
+    header_fields = bundle["header"]["fields"]
+    tables = bundle["tables"]
+    lv = list_values_map(db)
+    mapping = p.get("mapping") or {}
+    problems: list[list] = []
+    warnings: list[list] = []
+    header_rows: dict[str, dict] = {}          # hole -> {field_id: value}
+    table_rows: dict[tuple[str, str], list] = {}  # (hole, table_id) -> [(line, from, to, vals, file)]
+
+    def problem(file, line, hole, col, value, rule, msg):
+        problems.append([file, line, hole, col, value, rule, "block", msg])
+
+    for fid in p["fileIds"]:
+        f = db.one("SELECT filename, data FROM files WHERE id = ?", [fid])
+        name = f["filename"]
+        rows = read_csv(blob(f["data"]))
+        if not rows:
+            problem(name, 1, "", "", "", "EMPTY", "File is empty")
+            continue
+        head = [h.strip() for h in rows[0]]
+        keys = [norm(h) for h in head]
+        hole_idx = next((i for i, k in enumerate(keys) if k in HOLE_KEYS), None)
+        if hole_idx is None:
+            problem(name, 1, "", "", "", "NO_HOLE_COLUMN", "No HoleID column found")
+            continue
+        fmap = mapping.get(name, {})
+        from_idx = next((i for i, k in enumerate(keys) if k in FROM_KEYS), None)
+        to_idx = next((i for i, k in enumerate(keys) if k in TO_KEYS), None)
+        target = fmap.get("target")
+        if not target:
+            target = "table" if from_idx is not None else "header"
+        if target == "header":
+            defs = header_fields
+        else:
+            table = next((t for t in tables if t["id"] == target), None) if target != "table" else None
+            if table is None:
+                # auto-pick: table whose column names match best (then first of the right rule type)
+                def score(t):
+                    names = {norm(c["name"]) for c in t["columns"]}
+                    return sum(1 for k in keys if k in names), t["rule_type"] == "interval"
+                cands = [t for t in tables if t["rule_type"] != "data"]
+                table = max(cands, key=score) if cands else None
+            if table is None:
+                problem(name, 1, "", "", "", "NO_TABLE", "No matching table in this activity")
+                continue
+            defs = table["columns"]
+        by_name = {norm(d["name"]): d for d in defs}
+        colmap: dict[int, dict] = {}
+        for i, h in enumerate(head):
+            if i in (hole_idx, from_idx, to_idx) and target != "header" or i == hole_idx:
+                continue
+            want = (fmap.get("columns") or {}).get(h)
+            d = next((x for x in defs if x["id"] == want), None) if want else by_name.get(norm(h))
+            if d and d["type"] != "file":
+                colmap[i] = d
+            else:
+                warnings.append([name, 1, "", h, "", "UNMAPPED", "warning", f"Column {h} was not imported"])
+        for ln, r in enumerate(rows[1:], start=2):
+            if not any(c.strip() for c in r):
+                continue
+            r = r + [""] * (len(head) - len(r))
+            hole = r[hole_idx].strip()
+            if not hole:
+                problem(name, ln, "", head[hole_idx], "", "REQUIRED", "HoleID is required")
+                continue
+            vals = {}
+            for i, d in colmap.items():
+                raw = r[i].strip()
+                for iss in V.validate_value({**d, "required": False}, raw, lv):
+                    problem(name, ln, hole, head[i], raw, iss.code, iss.message)
+                cv = V.coerce_value(d, raw)
+                if cv is not None:
+                    vals[d["id"]] = cv
+            if target == "header":
+                header_rows.setdefault(hole, {}).update(vals)
+            else:
+                frm = r[from_idx].strip() if from_idx is not None else ""
+                to = r[to_idx].strip() if to_idx is not None else ""
+                table_rows.setdefault((hole, table["id"]), []).append((ln, frm, to, vals, name, head))
+
+    # interval rules per hole/table, reported against file line numbers
+    tdefs = {t["id"]: t for t in tables}
+    for (hole, tid), items in table_rows.items():
+        t = tdefs[tid]
+        rin = [V.RowIn(str(ln), frm, to, {}) for ln, frm, to, *_ in items]
+        res = V.validate_rows({**t, "columns": []}, rin, lv)
+        for ln, frm, to, vals, fname, head in items:
+            for iss in res.get(str(ln), []):
+                col = next((h for h in head if norm(h) in (FROM_KEYS if iss.field == "from" else TO_KEYS)), iss.field)
+                problem(fname, ln, hole, col, frm if iss.field == "from" else to, iss.code, iss.message)
+
+    log_head = ["file", "line", "hole", "column", "value", "rule_id", "severity", "message"]
+    if problems:
+        raise JobError(f"Import failed: {len(problems)} error(s). Nothing was imported. Download the log for details.",
+                       write_csv([log_head] + problems + warnings).decode("utf-8-sig"))
+
+    # commit (single transaction)
+    created = 0
+    holes_touched = set(header_rows) | {h for h, _ in table_rows}
+    t = now()
+    hole_ids = {}
+    for number in sorted(holes_touched):
+        h = db.one("SELECT * FROM holes WHERE project_id = ? AND activity_id = ? AND hole_number = ?",
+                   [project["id"], activity["id"], number])
+        if h is None:
+            h = {"id": new_id(), "project_id": project["id"], "activity_id": activity["id"], "hole_number": number,
+                 "status": "new", "state": "active", "header_values": dumps(header_rows.get(number, {})),
+                 "version": 1, "created_by": user["id"], "created_at": t, "updated_by": user["id"], "updated_at": t}
+            db.insert("holes", h)
+            created += 1
+        else:
+            if h["state"] != "active":
+                raise JobError(f"Hole {number} is {h['state']} and cannot be changed by import.",
+                               write_csv([log_head, ["", "", number, "", "", "LOCKED", "block",
+                                                     f"Hole {number} is {h['state']}"]]).decode("utf-8-sig"))
+            vals = loads(h["header_values"], {})
+            vals.update(header_rows.get(number, {}))
+            db.update("holes", h["id"], {"header_values": dumps(vals), "version": h["version"] + 1,
+                                         "updated_by": user["id"], "updated_at": t})
+        hole_ids[number] = h["id"]
+    for (number, tid), items in table_rows.items():
+        hid = hole_ids[number]
+        db.execute("DELETE FROM table_rows WHERE hole_id = ? AND table_id = ?", [hid, tid])  # replace (POC)
+        for ln, frm, to, vals, *_ in items:
+            db.insert("table_rows", {"id": new_id(), "hole_id": hid, "table_id": tid,
+                                     "depth_from": V.fmt(V.to_decimal(frm)) if frm else None,
+                                     "depth_to": V.fmt(V.to_decimal(to)) if to else None, "vals": dumps(vals),
+                                     "version": 1, "created_by": user["id"], "created_at": t,
+                                     "updated_by": user["id"], "updated_at": t})
+    upd = {"status": "succeeded", "progress": 100, "finished_at": now(),
+           "error_summary": f"Imported {len(holes_touched)} holes ({created} new)."}
+    if warnings:
+        upd["log_file_id"] = store_file(db, f"{job['name']} log.csv", write_csv([log_head] + warnings),
+                                        "text/csv", user["id"])
+    db.update("jobs", job["id"], upd)
+    emit(db, user, "imported", f"Imported {len(holes_touched)} holes into {activity['name']}",
+         project_id=project["id"], job_id=job["id"])
+
+
+# ---------------------------------------------------------------- export
+def _fmt_value(d: dict, v, date_format: str) -> str:
+    if v is None:
+        return ""
+    if d.get("type") == "checkbox":
+        return "TRUE" if v else "FALSE"
+    if d.get("type") == "date" and date_format == "mdy" and isinstance(v, str) and len(v) == 10:
+        y, m, dd = v.split("-")
+        return f"{m}/{dd}/{y}"
+    return str(v)
+
+
+def safe_name(s: str) -> str:
+    return re.sub(r'[\\/:*?"<>|]', "_", s).strip() or "export"
+
+
+def run_export(db: Session, job: dict, cfg: dict) -> None:
+    p = loads(job["params"], {})
+    user = db.one("SELECT * FROM users WHERE id = ?", [job["created_by"]])
+    quoting, date_format = p.get("quoting", "minimal"), p.get("dateFormat", "iso")
+    holes = [h for h in (db.one("SELECT * FROM holes WHERE id = ?", [i]) for i in p["holeIds"]) if h]
+    if not holes:
+        raise JobError("None of the selected holes exist any more.")
+    by_activity: dict[str, list] = {}
+    for h in holes:
+        by_activity.setdefault(h["activity_id"], []).append(h)
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as z:
+        for aid, hs in by_activity.items():
+            b = activity_bundle(db, aid)
+            aname = safe_name(b["activity"]["name"])
+            fields = [f for f in b["header"]["fields"]]
+            rows = [["Hole Number", "Status", "State"] + [f["name"] for f in fields]]
+            for h in sorted(hs, key=lambda x: x["hole_number"]):
+                hv = loads(h["header_values"], {})
+                rows.append([h["hole_number"], h["status"], h["state"]] +
+                            [_fmt_value(f, hv.get(f["id"]), date_format) for f in fields])
+            z.writestr(f"{aname} - {safe_name(b['header']['name'])}.csv", write_csv(rows, quoting))
+            for t in b["tables"]:
+                cols = t["columns"]
+                head = ["Hole Number"] + (["From", "To"] if t["rule_type"] == "interval" else
+                                          ["Depth"] if t["rule_type"] == "depth" else []) + [c["name"] for c in cols]
+                out = [head]
+                for h in sorted(hs, key=lambda x: x["hole_number"]):
+                    for r in rows_for(db, h["id"], t["id"]):
+                        rv = loads(r["vals"], {})
+                        depth = ([r["depth_from"] or "", r["depth_to"] or ""] if t["rule_type"] == "interval" else
+                                 [r["depth_from"] or ""] if t["rule_type"] == "depth" else [])
+                        out.append([h["hole_number"]] + depth + [_fmt_value(c, rv.get(c["id"]), date_format)
+                                                                  for c in cols])
+                z.writestr(f"{aname} - {safe_name(t['name'])}.csv", write_csv(out, quoting))
+    data = zbuf.getvalue()
+    fid = store_file(db, f"{safe_name(job['name'])}.zip", data, "application/zip", user["id"])
+    expires = (datetime.now(timezone.utc) + timedelta(days=cfg.get("EXPORT_TTL_DAYS", 3))).isoformat(timespec="seconds")
+    db.update("jobs", job["id"], {"status": "succeeded", "progress": 100, "finished_at": now(),
+                                  "output_file_id": fid, "expires_at": expires,
+                                  "error_summary": f"Exported {len(holes)} holes."})
+    emit(db, user, "exported", f"Exported {len(holes)} holes", project_id=job["project_id"], job_id=job["id"])
+
+
+HANDLERS = {"import": run_import, "export": run_export}

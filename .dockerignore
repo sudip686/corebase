@@ -1,0 +1,6 @@
+.git
+**/__pycache__
+**/*.pyc
+server/data
+.env
+docs

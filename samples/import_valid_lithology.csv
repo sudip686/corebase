@@ -1,0 +1,4 @@
+HoleID,From_m,To_m,RockType
+DH-002,0,5.5,BAS
+DH-002,5.5,12,GRN
+DH-002,12,30,BAS

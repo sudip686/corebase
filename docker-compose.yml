@@ -1,0 +1,23 @@
+# Local production-like run: docker compose up --build → http://localhost:8000
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: corebase
+      POSTGRES_USER: corebase
+      POSTGRES_PASSWORD: corebase
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U corebase"]
+      interval: 3s
+      retries: 20
+  web:
+    build: .
+    ports: ["8000:8000"]
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql://corebase:corebase@db:5432/corebase
+    depends_on:
+      db: { condition: service_healthy }
+volumes:
+  pgdata:

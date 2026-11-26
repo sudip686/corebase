@@ -1,0 +1,106 @@
+"""Passwords, tokens, current user and permission helpers."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import os
+import time
+from functools import wraps
+
+import jwt
+from flask import current_app, g, request
+
+from .errors import ApiError
+
+
+# ---------------------------------------------------------------- passwords (stdlib scrypt)
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    dk = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+    return "scrypt$" + base64.b64encode(salt).decode() + "$" + base64.b64encode(dk).decode()
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        _, salt_b64, dk_b64 = stored.split("$")
+        salt, dk = base64.b64decode(salt_b64), base64.b64decode(dk_b64)
+        test = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=len(dk))
+        return hmac.compare_digest(test, dk)
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------- tokens
+def make_token(user_id: str) -> str:
+    cfg = current_app.config
+    payload = {"sub": user_id, "iat": int(time.time()), "exp": int(time.time()) + cfg["TOKEN_TTL_SECONDS"]}
+    return jwt.encode(payload, cfg["SECRET_KEY"], algorithm="HS256")
+
+
+def _user_from_token() -> dict | None:
+    auth = request.headers.get("Authorization", "")
+    token = auth[7:] if auth.startswith("Bearer ") else request.args.get("access_token")
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, current_app.config["SECRET_KEY"], algorithms=["HS256"])
+    except jwt.PyJWTError:
+        return None
+    user = g.db.one("SELECT * FROM users WHERE id = ? AND active = 1", [payload["sub"]])
+    return user
+
+
+def login_required(fn):
+    @wraps(fn)
+    def wrapper(*a, **kw):
+        user = _user_from_token()
+        if not user:
+            raise ApiError(401, "UNAUTHENTICATED", "Please sign in.")
+        g.user = user
+        return fn(*a, **kw)
+    return wrapper
+
+
+def admin_required(fn):
+    @wraps(fn)
+    @login_required
+    def wrapper(*a, **kw):
+        if not g.user["is_admin"]:
+            raise ApiError(403, "FORBIDDEN", "Only administrators can do this.")
+        return fn(*a, **kw)
+    return wrapper
+
+
+# ---------------------------------------------------------------- project access
+def project_role(project_id: str) -> str | None:
+    """'admin' | 'editor' | 'reader' | None (no access)."""
+    u = g.user
+    if u["is_admin"]:
+        return "admin"
+    m = g.db.one("SELECT role FROM project_members WHERE project_id = ? AND user_id = ?", [project_id, u["id"]])
+    if not m:
+        return None
+    if u["user_type"] == "reviewer":
+        return "reader"
+    return m["role"]
+
+
+def require_project(project_id: str, level: str = "read") -> dict:
+    """Return the project or raise 404 (no existence leak) / 403 (read-only user)."""
+    project = g.db.one("SELECT * FROM projects WHERE id = ?", [project_id])
+    role = project_role(project_id) if project else None
+    if not project or not role:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    if level == "edit" and role == "reader":
+        raise ApiError(403, "READ_ONLY", "You have read-only access to this project.")
+    project["_role"] = role
+    return project
+
+
+def require_hole(hole_id: str, level: str = "read") -> tuple[dict, dict]:
+    hole = g.db.one("SELECT * FROM holes WHERE id = ?", [hole_id])
+    if not hole:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    project = require_project(hole["project_id"], level)
+    return hole, project

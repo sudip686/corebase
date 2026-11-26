@@ -1,0 +1,394 @@
+"""Site Settings libraries: Lists, Headers (with fields), Tables (with columns), Activities."""
+from __future__ import annotations
+
+from flask import Blueprint, g, jsonify, request
+
+from ..db import dumps, loads, new_id, now
+from ..errors import ApiError
+from ..security import admin_required
+from ..services import header_def, serialize_activity, serialize_table
+
+bp = Blueprint("config", __name__)
+
+FIELD_TYPES = {"text", "numeric", "checkbox", "list", "date", "file"}
+COLUMN_TYPES = {"text", "numeric", "checkbox", "list", "date"}
+
+
+def _clean_defs(items: list, allowed: set[str], kind: str) -> list[dict]:
+    out, names = [], set()
+    for raw in items or []:
+        name = str(raw.get("name", "")).strip()
+        typ = raw.get("type", "text")
+        if not name:
+            raise ApiError(422, "INVALID", f"Every {kind} needs a name.")
+        if name.lower() in names:
+            raise ApiError(422, "INVALID", f"Duplicate {kind} name: {name}")
+        if typ not in allowed:
+            raise ApiError(422, "INVALID", f"Unknown type '{typ}' for {name}.")
+        names.add(name.lower())
+        d = {"id": raw.get("id") or new_id(), "name": name, "type": typ, "required": bool(raw.get("required"))}
+        for k in ("min", "max", "precision", "max_length"):
+            if raw.get(k) not in (None, ""):
+                try:
+                    d[k] = float(raw[k]) if k in ("min", "max") else int(raw[k])
+                except (TypeError, ValueError):
+                    raise ApiError(422, "INVALID", f"{k} for {name} must be a number.") from None
+        if typ == "list":
+            if not raw.get("list_id") or not g.db.one("SELECT id FROM lists WHERE id = ?", [raw["list_id"]]):
+                raise ApiError(422, "INVALID", f"Choose a list for {name}.")
+            d["list_id"] = raw["list_id"]
+        if raw.get("read_only"):
+            d["read_only"] = True
+        if kind == "field":
+            d["section"] = str(raw.get("section", "") or "")
+        out.append(d)
+    return out
+
+
+# ---------------------------------------------------------------- lists
+def list_dict(l: dict, with_values: bool = True) -> dict:
+    d = {"id": l["id"], "name": l["name"], "description": l["description"] or "", "category": l["category"] or "",
+         "createdOn": l["created_at"], "modifiedOn": l["updated_at"]}
+    if with_values:
+        d["values"] = [{"id": v["id"], "value": v["value"], "description": v["description"] or "",
+                        "colour": v["colour"] or "", "active": bool(v["active"])}
+                       for v in g.db.all("SELECT * FROM list_values WHERE list_id = ? ORDER BY sort", [l["id"]])]
+        d["usedIn"] = list_usage(l["id"])
+    return d
+
+
+def list_usage(list_id: str) -> list[dict]:
+    used = []
+    for t in g.db.all("SELECT * FROM table_defs"):
+        for c in loads(t["columns"], []):
+            if c.get("list_id") == list_id:
+                used.append({"type": "table", "name": t["name"], "detail": c["name"]})
+    for h in g.db.all("SELECT * FROM headers"):
+        for f in loads(h["fields"], []):
+            if f.get("list_id") == list_id:
+                used.append({"type": "header", "name": h["name"], "detail": f["name"]})
+    return used
+
+
+@bp.get("/config/lists")
+@admin_required
+def lists():
+    return jsonify(items=[list_dict(l, False) for l in g.db.all("SELECT * FROM lists ORDER BY name")])
+
+
+@bp.get("/config/lists/<lid>")
+@admin_required
+def get_list(lid: str):
+    l = g.db.one("SELECT * FROM lists WHERE id = ?", [lid])
+    if not l:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    return jsonify(list_dict(l))
+
+
+@bp.post("/config/lists")
+@admin_required
+def create_list():
+    d = request.get_json(silent=True) or {}
+    name = str(d.get("name", "")).strip()
+    if not name:
+        raise ApiError(422, "INVALID", "Name is required.")
+    if g.db.one("SELECT id FROM lists WHERE LOWER(name) = ?", [name.lower()]):
+        raise ApiError(409, "NAME_TAKEN", "A list with this name already exists.")
+    t = now()
+    l = {"id": new_id(), "name": name, "description": d.get("description", ""), "category": d.get("category", ""),
+         "created_at": t, "updated_at": t}
+    g.db.insert("lists", l)
+    return jsonify(list_dict(l)), 201
+
+
+@bp.put("/config/lists/<lid>")
+@admin_required
+def save_list(lid: str):
+    l = g.db.one("SELECT * FROM lists WHERE id = ?", [lid])
+    if not l:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    d = request.get_json(silent=True) or {}
+    upd = {k: str(d[k]).strip() for k in ("name", "description", "category") if k in d}
+    if "name" in upd and not upd["name"]:
+        raise ApiError(422, "INVALID", "Name is required.")
+    if "values" in d:
+        seen = set()
+        existing = {v["id"]: v for v in g.db.all("SELECT * FROM list_values WHERE list_id = ?", [lid])}
+        keep = set()
+        for i, v in enumerate(d["values"]):
+            val = str(v.get("value", "")).strip()
+            if not val:
+                continue
+            if val in seen:
+                raise ApiError(422, "DUPLICATE_VALUE", f"Value '{val}' appears more than once. Values must be unique.")
+            seen.add(val)
+            row = {"list_id": lid, "value": val, "description": str(v.get("description", "") or ""),
+                   "colour": str(v.get("colour", "") or ""), "active": 1 if v.get("active", True) else 0, "sort": i}
+            if v.get("id") in existing:
+                g.db.update("list_values", v["id"], row)
+                keep.add(v["id"])
+            else:
+                g.db.insert("list_values", {"id": new_id(), **row})
+        removed = [existing[i] for i in existing if i not in keep]
+        for r in removed:
+            if _value_in_use(lid, r["value"]):
+                raise ApiError(409, "IN_USE", f"Value '{r['value']}' is used in records. Untick it to hide it instead.")
+            g.db.execute("DELETE FROM list_values WHERE id = ?", [r["id"]])
+    upd["updated_at"] = now()
+    g.db.update("lists", lid, upd)
+    return jsonify(list_dict(g.db.one("SELECT * FROM lists WHERE id = ?", [lid])))
+
+
+def _value_in_use(list_id: str, value: str) -> bool:
+    field_ids = set()
+    col_ids = set()
+    for h in g.db.all("SELECT fields FROM headers"):
+        field_ids |= {f["id"] for f in loads(h["fields"], []) if f.get("list_id") == list_id}
+    for t in g.db.all("SELECT columns FROM table_defs"):
+        col_ids |= {c["id"] for c in loads(t["columns"], []) if c.get("list_id") == list_id}
+    if field_ids:
+        for h in g.db.all("SELECT header_values FROM holes"):
+            hv = loads(h["header_values"], {})
+            if any(hv.get(fid) == value for fid in field_ids):
+                return True
+    if col_ids:
+        for r in g.db.all("SELECT vals FROM table_rows"):
+            rv = loads(r["vals"], {})
+            if any(rv.get(cid) == value for cid in col_ids):
+                return True
+    return False
+
+
+@bp.delete("/config/lists/<lid>")
+@admin_required
+def delete_list(lid: str):
+    if list_usage(lid):
+        raise ApiError(409, "IN_USE", "This list is used elsewhere and cannot be deleted.")
+    g.db.execute("DELETE FROM list_values WHERE list_id = ?", [lid])
+    g.db.execute("DELETE FROM lists WHERE id = ?", [lid])
+    return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------- headers
+@bp.get("/config/headers")
+@admin_required
+def headers():
+    return jsonify(items=[header_def(g.db, h["id"]) for h in g.db.all("SELECT id FROM headers ORDER BY name")])
+
+
+@bp.get("/config/headers/<hid>")
+@admin_required
+def get_header(hid: str):
+    h = header_def(g.db, hid)
+    if not h:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    h["usedIn"] = [{"type": "activity", "name": a["name"]}
+                   for a in g.db.all("SELECT name FROM activities WHERE header_id = ?", [hid])]
+    return jsonify(h)
+
+
+@bp.post("/config/headers")
+@admin_required
+def create_header():
+    d = request.get_json(silent=True) or {}
+    name = str(d.get("name", "")).strip()
+    if not name:
+        raise ApiError(422, "INVALID", "Name is required.")
+    if g.db.one("SELECT id FROM headers WHERE LOWER(name) = ?", [name.lower()]):
+        raise ApiError(409, "NAME_TAKEN", "A header with this name already exists.")
+    t = now()
+    h = {"id": new_id(), "name": name, "category": d.get("category", ""), "description": d.get("description", ""),
+         "fields": dumps(_clean_defs(d.get("fields", []), FIELD_TYPES, "field")), "created_at": t, "updated_at": t}
+    g.db.insert("headers", h)
+    return jsonify(header_def(g.db, h["id"])), 201
+
+
+@bp.put("/config/headers/<hid>")
+@admin_required
+def save_header(hid: str):
+    if not g.db.one("SELECT id FROM headers WHERE id = ?", [hid]):
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    d = request.get_json(silent=True) or {}
+    upd = {k: str(d[k]).strip() for k in ("name", "category", "description") if k in d}
+    if "fields" in d:
+        upd["fields"] = dumps(_clean_defs(d["fields"], FIELD_TYPES, "field"))
+    upd["updated_at"] = now()
+    g.db.update("headers", hid, upd)
+    return jsonify(header_def(g.db, hid))
+
+
+@bp.delete("/config/headers/<hid>")
+@admin_required
+def delete_header(hid: str):
+    if g.db.one("SELECT id FROM activities WHERE header_id = ?", [hid]):
+        raise ApiError(409, "IN_USE", "This header is used by an activity and cannot be deleted.")
+    g.db.execute("DELETE FROM headers WHERE id = ?", [hid])
+    return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------- tables
+def table_used(tid: str) -> list[dict]:
+    return [{"type": "activity", "name": a["name"]} for a in g.db.all("SELECT name, table_ids FROM activities")
+            if tid in loads(a["table_ids"], [])]
+
+
+@bp.get("/config/tables")
+@admin_required
+def tables():
+    return jsonify(items=[serialize_table(t) for t in g.db.all("SELECT * FROM table_defs ORDER BY name")])
+
+
+@bp.get("/config/tables/<tid>")
+@admin_required
+def get_table(tid: str):
+    t = g.db.one("SELECT * FROM table_defs WHERE id = ?", [tid])
+    if not t:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    out = serialize_table(t)
+    out["usedIn"] = table_used(tid)
+    return jsonify(out)
+
+
+def _table_fields(d: dict) -> dict:
+    out = {}
+    for k in ("name", "label", "category", "description"):
+        if k in d:
+            out[k] = str(d[k]).strip()
+    if "rule_type" in d:
+        if d["rule_type"] not in ("interval", "depth", "data"):
+            raise ApiError(422, "INVALID", "Type must be Interval, Depth or Data.")
+        out["rule_type"] = d["rule_type"]
+    if "special_type" in d:
+        out["special_type"] = d["special_type"] if d["special_type"] in ("none", "lithology", "survey", "samples") else "none"
+    for k in ("allow_gaps", "allow_overlaps", "allow_duplicates"):
+        if k in d:
+            out[k] = 1 if d[k] else 0
+    if "overlap_policy" in d:
+        out["overlap_policy"] = "reject" if d["overlap_policy"] == "reject" else "error"
+    if "columns" in d:
+        out["columns"] = dumps(_clean_defs(d["columns"], COLUMN_TYPES, "column"))
+    return out
+
+
+@bp.post("/config/tables")
+@admin_required
+def create_table():
+    d = request.get_json(silent=True) or {}
+    name = str(d.get("name", "")).strip()
+    if not name:
+        raise ApiError(422, "INVALID", "Table name is required.")
+    if g.db.one("SELECT id FROM table_defs WHERE LOWER(name) = ?", [name.lower()]):
+        raise ApiError(409, "NAME_TAKEN", "Table name must be unique.")
+    t = now()
+    row = {"id": new_id(), "name": name, "label": name, "category": "", "description": "", "rule_type": "interval",
+           "special_type": "none", "allow_gaps": 0, "allow_overlaps": 0, "allow_duplicates": 0,
+           "overlap_policy": "error", "columns": "[]", "created_at": t, "updated_at": t}
+    row.update(_table_fields(d))
+    row["label"] = row["label"] or name
+    g.db.insert("table_defs", row)
+    return jsonify(serialize_table(row)), 201
+
+
+@bp.put("/config/tables/<tid>")
+@admin_required
+def save_table(tid: str):
+    t = g.db.one("SELECT * FROM table_defs WHERE id = ?", [tid])
+    if not t:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    d = request.get_json(silent=True) or {}
+    upd = _table_fields(d)
+    if "rule_type" in upd and upd["rule_type"] != t["rule_type"] and table_used(tid):
+        raise ApiError(409, "TYPE_LOCKED", "Type can't be changed for tables used in activities.")
+    if "columns" in upd:
+        old_types = {c["id"]: c["type"] for c in loads(t["columns"], [])}
+        for c in loads(upd["columns"], []):
+            if c["id"] in old_types and old_types[c["id"]] != c["type"] and \
+                    g.db.one("SELECT id FROM table_rows WHERE table_id = ? LIMIT 1", [tid]):
+                raise ApiError(409, "TYPE_LOCKED", f"Column type of {c['name']} can't change once data exists.")
+    upd["updated_at"] = now()
+    g.db.update("table_defs", tid, upd)
+    return jsonify(serialize_table(g.db.one("SELECT * FROM table_defs WHERE id = ?", [tid])))
+
+
+@bp.delete("/config/tables/<tid>")
+@admin_required
+def delete_table(tid: str):
+    if table_used(tid):
+        raise ApiError(409, "IN_USE", "This table is used by an activity and cannot be deleted.")
+    g.db.execute("DELETE FROM table_defs WHERE id = ?", [tid])
+    return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------- activities
+@bp.get("/config/activities")
+@admin_required
+def activities():
+    return jsonify(items=[serialize_activity(a) for a in g.db.all("SELECT * FROM activities ORDER BY name")])
+
+
+@bp.get("/config/activities/<aid>")
+@admin_required
+def get_activity(aid: str):
+    a = g.db.one("SELECT * FROM activities WHERE id = ?", [aid])
+    if not a:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    out = serialize_activity(a)
+    out["usedIn"] = [{"type": "project", "name": p["name"]} for p in g.db.all(
+        "SELECT p.name FROM projects p JOIN project_activities pa ON pa.project_id = p.id WHERE pa.activity_id = ?", [aid])]
+    return jsonify(out)
+
+
+def _activity_fields(d: dict) -> dict:
+    out = {}
+    for k in ("name", "category", "description", "target_depth", "prefix"):
+        if k in d:
+            out[k] = str(d[k] or "").strip()
+    if "header_id" in d:
+        if d["header_id"] and not g.db.one("SELECT id FROM headers WHERE id = ?", [d["header_id"]]):
+            raise ApiError(422, "INVALID", "Unknown header.")
+        out["header_id"] = d["header_id"] or None
+    if "table_ids" in d:
+        ids = [t for t in d["table_ids"] if g.db.one("SELECT id FROM table_defs WHERE id = ?", [t])]
+        out["table_ids"] = dumps(ids)
+    for k in ("auto_increment", "negative_dip_down"):
+        if k in d:
+            out[k] = 1 if d[k] else 0
+    return out
+
+
+@bp.post("/config/activities")
+@admin_required
+def create_activity():
+    d = request.get_json(silent=True) or {}
+    name = str(d.get("name", "")).strip()
+    if not name:
+        raise ApiError(422, "INVALID", "Name is required.")
+    if g.db.one("SELECT id FROM activities WHERE LOWER(name) = ?", [name.lower()]):
+        raise ApiError(409, "NAME_TAKEN", "An activity with this name already exists.")
+    t = now()
+    row = {"id": new_id(), "name": name, "category": "", "description": "", "type": d.get("type", "drillhole"),
+           "target_depth": "", "header_id": None, "table_ids": "[]", "auto_increment": 1, "prefix": "MX",
+           "next_number": 0, "negative_dip_down": 0, "created_at": t, "updated_at": t}
+    row.update(_activity_fields(d))
+    g.db.insert("activities", row)
+    return jsonify(serialize_activity(row)), 201
+
+
+@bp.put("/config/activities/<aid>")
+@admin_required
+def save_activity(aid: str):
+    if not g.db.one("SELECT id FROM activities WHERE id = ?", [aid]):
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    upd = _activity_fields(request.get_json(silent=True) or {})
+    upd["updated_at"] = now()
+    g.db.update("activities", aid, upd)
+    return jsonify(serialize_activity(g.db.one("SELECT * FROM activities WHERE id = ?", [aid])))
+
+
+@bp.delete("/config/activities/<aid>")
+@admin_required
+def delete_activity(aid: str):
+    if g.db.one("SELECT 1 AS x FROM project_activities WHERE activity_id = ?", [aid]):
+        raise ApiError(409, "IN_USE", "This activity is used by a project and cannot be deleted.")
+    g.db.execute("DELETE FROM activities WHERE id = ?", [aid])
+    return jsonify(ok=True)

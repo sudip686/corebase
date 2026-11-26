@@ -1,0 +1,92 @@
+"""First-start seeding: admin user and (optionally) a small demo configuration."""
+from __future__ import annotations
+
+import logging
+
+from .db import Session, dumps, new_id, now
+from .security import hash_password
+
+log = logging.getLogger(__name__)
+
+
+def seed(db: Session, cfg: dict) -> None:
+    if not db.one("SELECT id FROM users LIMIT 1"):
+        db.insert("users", {"id": new_id(), "email": cfg["ADMIN_EMAIL"].lower().strip(),
+                            "name": cfg["ADMIN_NAME"], "password_hash": hash_password(cfg["ADMIN_PASSWORD"]),
+                            "is_admin": 1, "user_type": "user", "active": 1, "created_at": now()})
+        log.info("Seeded admin user %s", cfg["ADMIN_EMAIL"])
+    if cfg.get("DEMO_DATA") and not db.one("SELECT id FROM activities LIMIT 1"):
+        seed_demo(db)
+        log.info("Seeded demo configuration")
+
+
+def _list(db: Session, name: str, category: str, values: list[tuple[str, str, str]]) -> str:
+    lid = new_id()
+    t = now()
+    db.insert("lists", {"id": lid, "name": name, "description": "", "category": category,
+                        "created_at": t, "updated_at": t})
+    for i, (v, d, c) in enumerate(values):
+        db.insert("list_values", {"id": new_id(), "list_id": lid, "value": v, "description": d,
+                                  "colour": c, "active": 1, "sort": i})
+    return lid
+
+
+def seed_demo(db: Session) -> None:
+    t = now()
+    rock = _list(db, "Demo Rock Type", "Lithology", [
+        ("BAS", "Basalt", "#2F4F4F"), ("GRN", "Granite", "#F4A460"), ("CHT", "Chert", "#8FBC8F"),
+        ("BIF", "Banded Iron Formation", "#8B0000"), ("SST", "Sandstone", "#DEB887")])
+    htype = _list(db, "Demo Hole Type", "Header", [("DD", "Diamond Drill", ""), ("RC", "Reverse Circulation", "")])
+    weather = _list(db, "Demo Weathering", "Lithology", [
+        ("FR", "Fresh", ""), ("SW", "Slightly weathered", ""), ("MW", "Moderately weathered", ""),
+        ("HW", "Highly weathered", "")])
+    logged_by = _list(db, "Demo Geologist", "Header", [("GEO1", "Geologist One", ""), ("GEO2", "Geologist Two", "")])
+
+    fields = [
+        {"id": new_id(), "name": "Prospect_Name", "type": "text", "required": True, "section": ""},
+        {"id": new_id(), "name": "Hole type", "type": "list", "list_id": htype, "required": True, "section": "Section"},
+        {"id": new_id(), "name": "Planned depth", "type": "numeric", "min": 0, "max": 3000, "section": "Section"},
+        {"id": new_id(), "name": "Actual Depth", "type": "numeric", "min": 0, "max": 3000, "section": "Section"},
+        {"id": new_id(), "name": "Bore Hole Dip", "type": "numeric", "min": -90, "max": 90, "required": True, "section": "Section"},
+        {"id": new_id(), "name": "Bore Hole Azimuth", "type": "numeric", "min": 0, "max": 360, "required": True, "section": "Section"},
+        {"id": new_id(), "name": "Start Date", "type": "date", "required": True, "section": "Dates"},
+        {"id": new_id(), "name": "Completion Date", "type": "date", "section": "Dates"},
+        {"id": new_id(), "name": "Litho Logged By", "type": "list", "list_id": logged_by, "required": True, "section": "Dates"},
+        {"id": new_id(), "name": "Drill Site Photo", "type": "file", "section": "Dates"},
+        {"id": new_id(), "name": "Abandoned", "type": "checkbox", "section": "Status"},
+    ]
+    hid = new_id()
+    db.insert("headers", {"id": hid, "name": "Demo Drilling Header", "category": "Header", "description": "",
+                          "fields": dumps(fields), "created_at": t, "updated_at": t})
+    litho_cols = [
+        {"id": new_id(), "name": "Lithology", "type": "list", "list_id": rock, "required": True},
+        {"id": new_id(), "name": "Colour", "type": "text"},
+        {"id": new_id(), "name": "Weathering", "type": "list", "list_id": weather},
+        {"id": new_id(), "name": "Comments", "type": "text"},
+    ]
+    litho = new_id()
+    db.insert("table_defs", {"id": litho, "name": "Lithostructural Log", "label": "Lithostructural Log",
+                             "category": "Geology", "description": "", "rule_type": "interval",
+                             "special_type": "lithology", "allow_gaps": 0, "allow_overlaps": 0,
+                             "allow_duplicates": 0, "overlap_policy": "error", "columns": dumps(litho_cols),
+                             "created_at": t, "updated_at": t})
+    samp_cols = [
+        {"id": new_id(), "name": "Sample Number", "type": "text", "required": True},
+        {"id": new_id(), "name": "Sample Weight", "type": "numeric", "min": 0},
+        {"id": new_id(), "name": "Bag Number", "type": "text"},
+    ]
+    samples = new_id()
+    db.insert("table_defs", {"id": samples, "name": "Sample Details", "label": "Sample Details",
+                             "category": "Sampling", "description": "", "rule_type": "interval",
+                             "special_type": "samples", "allow_gaps": 1, "allow_overlaps": 0,
+                             "allow_duplicates": 0, "overlap_policy": "error", "columns": dumps(samp_cols),
+                             "created_at": t, "updated_at": t})
+    aid = new_id()
+    db.insert("activities", {"id": aid, "name": "Demo Drilling Program", "category": "Exploration",
+                             "description": "", "type": "drillhole", "target_depth": "", "header_id": hid,
+                             "table_ids": dumps([litho, samples]), "auto_increment": 1, "prefix": "MX",
+                             "next_number": 0, "negative_dip_down": 0, "created_at": t, "updated_at": t})
+    pid = new_id()
+    db.insert("projects", {"id": pid, "name": "Demo Project", "description": "Sample project created on first start",
+                           "location": "", "created_by": None, "created_at": t, "updated_at": t})
+    db.insert("project_activities", {"project_id": pid, "activity_id": aid})

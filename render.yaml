@@ -1,0 +1,31 @@
+# Render Blueprint: New → Blueprint → pick this repo. You will be asked for ADMIN_EMAIL and ADMIN_PASSWORD.
+services:
+  - type: web
+    name: corebase
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: corebase-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        value: Admin
+      - key: DEMO_DATA
+        value: "true"
+      - key: EXPORT_TTL_DAYS
+        value: "3"
+databases:
+  - name: corebase-db
+    plan: free
+    databaseName: corebase
+    user: corebase
