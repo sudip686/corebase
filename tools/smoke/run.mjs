@@ -166,7 +166,7 @@ for (const c of ["z-score", "standard-control", "duplicate-scatterplot", "blank-
 await check("/account", ["Change Password", "API Tokens", "Create Token"]);
 await check("/configuration/groups", ["New Activity Group"], ["New"]);
 await check("/configuration", ["Site Settings", "Logging", "Sampling", "Activities and Projects", "Account"]);
-for (const k of ["lists", "tables", "fields", "headers", "activities", "groups", "projects", "grids", "users"]) await check(`/configuration/${k}`, ["New"].filter(() => k !== "fields"));
+for (const k of ["lists", "tables", "fields", "headers", "activities", "groups", "projects", "grids", "users", "categories"]) await check(`/configuration/${k}`, ["New"].filter(() => k !== "fields"));
 await check("/configuration/users", ["New User", "Temporary password"], ["New"]);
 await check("/configuration/grids", ["New Grid", "proj4"], ["New"]);
 await check(`/configuration/lists/${lists[0].id}`, ["Name Your List", "Configure Your List", "Add New Value"]);

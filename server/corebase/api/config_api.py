@@ -628,3 +628,51 @@ def import_list(lid: str):
     g.db.update("lists", lid, {"updated_at": now()})
     emit(g.db, g.user, "list.imported", f"Imported list values ({added} added, {updated} updated)")
     return jsonify(added=added, updated=updated, list=list_dict(g.db.one("SELECT * FROM lists WHERE id = ?", [lid])))
+
+
+# ---------------------------------------------------------------- categories (Account → Categories)
+@bp.get("/config/categories")
+@admin_required
+def categories():
+    """Named categories used to organise lists, tables, headers and activities (with usage counts)."""
+    names = {r["name"]: 0 for r in g.db.all("SELECT name FROM categories ORDER BY name")}
+    for t in ("lists", "table_defs", "headers", "activities"):
+        for r in g.db.all(f"SELECT category FROM {t} WHERE category IS NOT NULL AND category != ''"):
+            names[r["category"]] = names.get(r["category"], 0) + 1
+    return jsonify(items=[{"name": n, "used": c} for n, c in sorted(names.items(), key=lambda x: x[0].lower())])
+
+
+@bp.post("/config/categories")
+@admin_required
+def create_category():
+    name = str((request.get_json(silent=True) or {}).get("name", "")).strip()
+    if not name:
+        raise ApiError(422, "INVALID", "Name is required.")
+    if not g.db.one("SELECT name FROM categories WHERE LOWER(name) = ?", [name.lower()]):
+        g.db.insert("categories", {"name": name, "created_at": now()})
+    return jsonify(name=name), 201
+
+
+@bp.post("/config/categories/rename")
+@admin_required
+def rename_category():
+    d = request.get_json(silent=True) or {}
+    old, new = str(d.get("from", "")).strip(), str(d.get("to", "")).strip()
+    if not old or not new:
+        raise ApiError(422, "INVALID", "Both names are required.")
+    for t in ("lists", "table_defs", "headers", "activities"):
+        g.db.execute(f"UPDATE {t} SET category = ? WHERE category = ?", [new, old])
+    g.db.execute("DELETE FROM categories WHERE name = ?", [old])
+    if not g.db.one("SELECT name FROM categories WHERE name = ?", [new]):
+        g.db.insert("categories", {"name": new, "created_at": now()})
+    return jsonify(ok=True)
+
+
+@bp.delete("/config/categories/<path:name>")
+@admin_required
+def delete_category(name: str):
+    for t in ("lists", "table_defs", "headers", "activities"):
+        if g.db.one(f"SELECT id FROM {t} WHERE category = ? LIMIT 1", [name]):
+            raise ApiError(409, "IN_USE", "This category is in use. Rename it or change the items first.")
+    g.db.execute("DELETE FROM categories WHERE name = ?", [name])
+    return jsonify(ok=True)

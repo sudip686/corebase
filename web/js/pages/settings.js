@@ -14,8 +14,9 @@ const KINDS = {
   grids: { group: "Activities and Projects", label: "Grids", one: "Grid", api: "/grids" },
   groups: { group: "Activities and Projects", label: "Activity Groups", one: "Group", api: "/config/groups" },
   users: { group: "Account", label: "Users", one: "User", api: "/users" },
+  categories: { group: "Account", label: "Categories", one: "Category", api: "/config/categories" },
 };
-const GROUP_TABS = { Logging: ["lists", "tables", "fields", "headers"], "Activities and Projects": ["activities", "groups", "projects", "grids"], Account: ["users"] };
+const GROUP_TABS = { Logging: ["lists", "tables", "fields", "headers"], "Activities and Projects": ["activities", "groups", "projects", "grids"], Account: ["users", "categories"] };
 const TYPES = [["text", "Text"], ["numeric", "Numeric"], ["checkbox", "Checkbox"], ["list", "List"], ["date", "Date"], ["file", "File"]];
 const RULES = { interval: "Interval", depth: "Depth", data: "Data" };
 
@@ -29,26 +30,29 @@ function Cards() {
       ${card("Validations and Workflows", "Formula rules that check header fields and table rows.", [["Validations", "/configuration/validations"]])}
       ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups", "/configuration/groups"], ["Projects", "/configuration/projects"], ["Grids", "/configuration/grids"]])}
       ${card("Integrations", "Connect CoreBase to other systems.", [["API (planned)"]])}
-      ${card("Account", "Manage users and categories.", [["Users", "/configuration/users"], ["Categories"], ["Tech Previews"]])}
+      ${card("Account", "Manage users and categories.", [["Users", "/configuration/users"], ["Categories", "/configuration/categories"], ["Tech Previews"]])}
     </div></div>`;
 }
 
 function Collection({ kind }) {
   const k = KINDS[kind]; const { data, error, loading, reload } = useLoad(() => api.get(k.api), [kind]);
-  const [q, setQ] = useState(""); const [focus, setFocus] = useState(null); const [del, setDel] = useState(null); const [newUser, setNewUser] = useState(false); const [newGrid, setNewGrid] = useState(false); const [newGroup, setNewGroup] = useState(false); const [membersOf, setMembersOf] = useState(null);
+  const [q, setQ] = useState(""); const [focus, setFocus] = useState(null); const [del, setDel] = useState(null); const [newUser, setNewUser] = useState(false); const [newGrid, setNewGrid] = useState(false); const [newGroup, setNewGroup] = useState(false); const [membersOf, setMembersOf] = useState(null); const [renameCat, setRenameCat] = useState(null);
   const [sort, th] = useSort("name");
   const tabs = GROUP_TABS[k.group].map((t) => ({ label: KINDS[t].label, href: `/configuration/${t}`, active: t === kind }));
   const items = (data?.items || []).filter((x) => !q || (x.name + " " + (x.description || "") + " " + (x.email || "")).toLowerCase().includes(q.toLowerCase()));
   const open = (x) => navigate(`/configuration/${kind}/${x.id}`);
-  const remove = (x) => api.del(kind === "groups" ? `/config/groups/${x.id}` : kind === "grids" ? `/config/grids/${x.id}` : kind === "projects" ? `/projects/${x.id}?confirm=${encodeURIComponent(x.name)}` : `${k.api}/${x.id}`).then(() => { toast(`Deleted ${x.name}`); reload(); });
+  const remove = (x) => api.del(kind === "categories" ? `/config/categories/${encodeURIComponent(x.name)}` : kind === "groups" ? `/config/groups/${x.id}` : kind === "grids" ? `/config/grids/${x.id}` : kind === "projects" ? `/projects/${x.id}?confirm=${encodeURIComponent(x.name)}` : `${k.api}/${x.id}`).then(() => { toast(`Deleted ${x.name}`); reload(); });
   const f = items.find((x) => x.id === focus);
   const clone = (x) => api.post(kind === "projects" ? `/projects/${x.id}/clone` : `/config/${kind}/${x.id}/clone`).then((r) => { toast(`Cloned to ${r.name}`); reload(); }, toastError);
   return html`<div class="page"><div class="page-body">
     <${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: k.group }]} title=${k.group} tabs=${tabs} />
     <div class="toolbar"><span class="muted small">${items.length} ${k.label}</span><span class="spacer"></span><${Search} value=${q} onInput=${setQ} />
-      ${kind !== "fields" && html`<button class="btn primary" onClick=${() => (kind === "users" ? setNewUser(true) : kind === "grids" ? setNewGrid(true) : kind === "groups" ? setNewGroup(true) : navigate(`/configuration/${kind}/new`))}><${Icon} name="plus" />New</button>`}</div>
+      ${kind !== "fields" && html`<button class="btn primary" onClick=${() => (kind === "users" ? setNewUser(true) : kind === "grids" ? setNewGrid(true) : kind === "groups" ? setNewGroup(true) : kind === "categories" ? setRenameCat({ name: "", isNew: true }) : navigate(`/configuration/${kind}/new`))}><${Icon} name="plus" />New</button>`}</div>
     <div class="card">${loading && !data ? html`<${Loading} />` : error ? html`<${ErrorBox} error=${error} />` : !items.length ? html`<${Empty} title=${`No ${k.label} Matched Your Search.`} />` :
-      kind === "groups" ? html`<table class="grid"><thead><tr>${th("name", "Name")}<th>Users</th><th>Tables</th><th class="menu"></th></tr></thead>
+      kind === "categories" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("used", "Used by")}<th class="menu"></th></tr></thead>
+        <tbody>${sortBy(items, sort.key, sort.dir).map((c) => html`<tr><td>${c.name}</td><td>${c.used} item(s)</td>
+          <td class="menu"><${Menu} items=${[{ label: "Rename", icon: "edit", onClick: () => setRenameCat(c) }, { label: "Delete", icon: "trash", disabled: c.used > 0, onClick: () => setDel(c) }]} /></td></tr>`)}</tbody></table>`
+      : kind === "groups" ? html`<table class="grid"><thead><tr>${th("name", "Name")}<th>Users</th><th>Tables</th><th class="menu"></th></tr></thead>
         <tbody>${sortBy(items, sort.key, sort.dir).map((gr) => html`<tr><td>${gr.name}</td><td>${gr.members.map((m) => m.name).join(", ") || html`<span class="muted">—</span>`}</td>
           <td class="small">${gr.tables.map((t) => `${t.name} (${t.access.toUpperCase()})`).join(", ") || html`<span class="muted">—</span>`}</td>
           <td class="menu"><${Menu} items=${[{ label: "Users", icon: "user", onClick: () => setMembersOf(gr) }, { label: "Delete", icon: "trash", onClick: () => setDel(gr) }]} /></td></tr>`)}</tbody></table>`
@@ -78,6 +82,7 @@ function Collection({ kind }) {
   ${newUser && html`<${NewUser} onClose=${() => setNewUser(false)} onDone=${reload} />`}
   ${newGrid && html`<${NewGrid} onClose=${() => setNewGrid(false)} onDone=${reload} />`}
   ${newGroup && html`<${NewGroup} onClose=${() => setNewGroup(false)} onDone=${reload} />`}
+  ${renameCat && html`<${CategoryModal} cat=${renameCat} onClose=${() => setRenameCat(null)} onDone=${reload} />`}
   ${membersOf && html`<${GroupMembers} group=${membersOf} onClose=${() => setMembersOf(null)} onDone=${reload} />`}
   </div>`;
 }
@@ -85,11 +90,13 @@ function Collection({ kind }) {
 // ------------------------------------------------------------------ shared builder frame
 function Builder({ kind, title, step2, left, right, onSave, dirty, saving, usedIn, onDelete }) {
   const k = KINDS[kind];
+  const cats = useLoad(() => api.get("/config/categories"), []);
   return html`<div class="page-body">
     <${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: k.group, href: `/configuration/${kind}` }, { label: title }]}
       title=${title} right=${html`<div class="row" style="margin-left:auto">
         ${onDelete && html`<button class="btn" onClick=${onDelete}><${Icon} name="trash" />Delete</button>`}
         <button class="btn primary" disabled=${!dirty || saving} onClick=${onSave}>${saving ? "Saving…" : "Save"}</button></div>`} />
+    <datalist id="cb-categories">${(cats.data?.items || []).map((c) => html`<option value=${c.name} />`)}</datalist>
     <div class="banner"><a href=${`#/configuration/${kind}`}>‹ Back to ${k.label}</a><span class="spacer"></span><b>Name Your ${k.one}</b> › <span>${step2}</span></div>
     <div class="editor"><div class="card"><div class="card-body">${left}
       ${usedIn && usedIn.length > 0 && html`<div><div class="section-title">Used In</div>${usedIn.map((u) => html`<div class="small">${u.type}: ${u.name}${u.detail ? " / " + u.detail : ""}</div>`)}</div>`}</div></div>
@@ -149,7 +156,7 @@ function ListEditor({ id }) {
   return html`<${Builder} kind="lists" title=${e.isNew ? "New List" : d.name} step2="Configure Your List" dirty=${e.dirty && d.name.trim()} saving=${e.saving} onSave=${save} usedIn=${d.usedIn}
     left=${html`<${Field} label="Name" required><input value=${d.name} onInput=${(x) => e.set({ name: x.target.value })} /></${Field}>
       <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(x) => e.set({ description: x.target.value })} /></${Field}>
-      <${Field} label="Category"><input value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>`}
+      <${Field} label="Category"><input list="cb-categories" value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>`}
     right=${html`<div class="row"><div class="section-title">Edit List</div><span class="spacer"></span>
       ${!e.isNew && html`<button class="btn" onClick=${() => listFile.current.click()}><${Icon} name="upload" />Import CSV</button>
         <button class="btn" onClick=${() => (location.href = `/api/config/lists/${id}/export?access_token=${encodeURIComponent(session.token || "")}`)}><${Icon} name="download" />Export</button>
@@ -173,7 +180,7 @@ function TableEditor({ id }) {
     left=${html`<${Field} label="Name" required><input value=${d.name} onInput=${(x) => e.set({ name: x.target.value })} /></${Field}>
       <${Field} label="Label" required><input value=${d.label} placeholder=${d.name} onInput=${(x) => e.set({ label: x.target.value })} /></${Field}>
       <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(x) => e.set({ description: x.target.value })} /></${Field}>
-      <${Field} label="Category"><input value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>
+      <${Field} label="Category"><input list="cb-categories" value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>
       <${Field} label="Type" required><select disabled=${locked} title=${locked ? "Type can't be changed for tables used in activities." : ""} value=${d.rule_type} onChange=${(x) => e.set({ rule_type: x.target.value })}>
         ${Object.entries(RULES).map(([v, l]) => html`<option value=${v}>${l}</option>`)}</select></${Field}>
       <${Field} label="Special type"><select value=${d.special_type} onChange=${(x) => e.set({ special_type: x.target.value })}>${["none", "lithology", "survey", "samples"].map((v) => html`<option value=${v}>${v === "none" ? "None" : v[0].toUpperCase() + v.slice(1)}</option>`)}</select></${Field}>
@@ -198,7 +205,7 @@ function HeaderEditor({ id }) {
     onSave=${() => e.save({ ...d, fields: cleanDefs(d.fields) })} usedIn=${d.usedIn}
     left=${html`<${Field} label="Name" required><input value=${d.name} onInput=${(x) => e.set({ name: x.target.value })} /></${Field}>
       <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(x) => e.set({ description: x.target.value })} /></${Field}>
-      <${Field} label="Category"><input value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>`}
+      <${Field} label="Category"><input list="cb-categories" value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>`}
     right=${html`<div class="section-title">Fields</div><${DefsEditor} kind="field" defs=${d.fields} lists=${lists.data?.items || []} onChange=${(f) => e.set({ fields: f })} />`} />`;
 }
 
@@ -213,7 +220,7 @@ function ActivityEditor({ id }) {
     left=${html`<${Field} label="Type" required><select disabled><option>Drill Hole</option></select></${Field}>
       <${Field} label="Name" required><input value=${d.name} onInput=${(x) => e.set({ name: x.target.value })} /></${Field}>
       <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(x) => e.set({ description: x.target.value })} /></${Field}>
-      <${Field} label="Category"><input value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>
+      <${Field} label="Category"><input list="cb-categories" value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>
       <${Field} label="Target Depth"><input inputmode="decimal" value=${d.target_depth} onInput=${(x) => e.set({ target_depth: x.target.value })} /></${Field}>
       <div class="section-title">Options</div>
       <label class="check"><input type="checkbox" checked=${d.negative_dip_down} onChange=${(x) => e.set({ negative_dip_down: x.target.checked })} />Negative survey dip points down</label>
@@ -259,6 +266,16 @@ function ProjectEditor({ id }) {
       <${Menu} left items=${avail.map((u) => ({ label: `${u.name} (${u.email})`, onClick: () => setMembers([...d.members, { id: u.id, role: "editor" }]) }))}
         trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Assign Users</button>`} />
       <div class="small muted">Administrators can see every project without being assigned.</div>`} />`;
+}
+
+// ------------------------------------------------------------------ categories
+function CategoryModal({ cat, onClose, onDone }) {
+  const [name, setName] = useState(cat.name);
+  const go = () => (cat.isNew ? api.post("/config/categories", { name }) : api.post("/config/categories/rename", { from: cat.name, to: name }))
+    .then(() => { toast(cat.isNew ? "Category created" : "Category renamed"); onDone(); onClose(); }, toastError);
+  return html`<${Modal} title=${cat.isNew ? "New Category" : "Rename Category"} icon="folder" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!name.trim() || name === cat.name} onClick=${go}>Save</button>`}>
+    <${Field} label="Name" required><input autofocus value=${name} onInput=${(e) => setName(e.target.value)} /></${Field}>
+    ${!cat.isNew && html`<div class="small muted">Lists, tables, headers and activities in this category move to the new name.</div>`}</${Modal}>`;
 }
 
 // ------------------------------------------------------------------ activity groups

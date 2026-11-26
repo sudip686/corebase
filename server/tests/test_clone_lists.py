@@ -35,3 +35,14 @@ def test_list_csv_round_trip(api):
     assert vals["SIL"]["description"] == "Silica flooding" and vals["EPI"]["active"] is False
     out = api.get(f"/api/config/lists/{lid}/export").data.decode("utf-8-sig")
     assert out.splitlines()[0] == "Value,Description,Colour,Active" and "EPI,Epidote,,FALSE" in out
+
+
+def test_categories(api):
+    names = {c["name"]: c["used"] for c in api.get("/api/config/categories").json["items"]}
+    assert names["Geology"] >= 1
+    api.post("/api/config/categories", {"name": "Geotech"})
+    assert api.delete("/api/config/categories/Geology").status_code == 409
+    api.post("/api/config/categories/rename", {"from": "Geology", "to": "Geoscience"})
+    names = {c["name"]: c["used"] for c in api.get("/api/config/categories").json["items"]}
+    assert "Geology" not in names and names["Geoscience"] >= 1 and names["Geotech"] == 0
+    assert api.delete("/api/config/categories/Geotech").status_code == 200
