@@ -47,9 +47,15 @@ def test_dispatch_certificate_release(api):
     cert = b"SAMPLE,Au_ppm,Cu_ppm\r\nS001,0.50,120\r\nS002,<0.005,80\r\nS003,1.30,505\r\nS004,0.30,2\r\nS005,0.55,125\r\nX999,1,1\r\n"
     up = lambda: api.post(f"/api/dispatches/{d['id']}/certificates", data={"file": (io.BytesIO(cert), "cert.csv")}, content_type="multipart/form-data")  # noqa: E731
     assert up().status_code == 409  # still draft
-    api.post(f"/api/dispatches/{d['id']}/dispatch")
+    r = api.post(f"/api/dispatches/{d['id']}/dispatch")
+    assert r.status_code == 422 and r.json["code"] == "HEADER_INCOMPLETE"
+    hdr = wf["header"]["fields"]
+    vals = {f["id"]: {"Client Contact": "Jo Lab", "Priority": "RUSH"}.get(f["name"]) for f in hdr if f["name"] in ("Client Contact", "Priority")}
+    assert api.patch(f"/api/dispatches/{d['id']}/header", {"values": vals}).json["headerIssues"] == []
+    assert api.post(f"/api/dispatches/{d['id']}/dispatch").status_code == 200
+    assert api.patch(f"/api/dispatches/{d['id']}/header", {"values": vals}).status_code == 409
     sub = api.get(f"/api/dispatches/{d['id']}/submittal.csv").data.decode("utf-8-sig")
-    assert "S003,STD,OREAS-500" in sub
+    assert "S003,STD,OREAS-500" in sub and "Client Contact,Jo Lab" in sub
     r = up()
     assert r.status_code == 201, r.json
     assert r.json["unknownSamples"] == ["X999"] and r.json["results"] == 10

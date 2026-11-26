@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS certificates (
   created_by TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS results (
   id TEXT PRIMARY KEY, dispatch_id TEXT NOT NULL, certificate_id TEXT NOT NULL, sample_id TEXT NOT NULL,
-  analyte_id TEXT NOT NULL, raw TEXT, value TEXT, status TEXT NOT NULL, reason TEXT, current INTEGER NOT NULL DEFAULT 1,
+  analyte_id TEXT NOT NULL, raw TEXT, value TEXT, status TEXT NOT NULL, reason TEXT, is_current INTEGER NOT NULL DEFAULT 1,
   released INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS ix_results_dispatch ON results (dispatch_id);
 CREATE TABLE IF NOT EXISTS validation_rules (
@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS project_pins (
   user_id TEXT NOT NULL, project_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, project_id));
 CREATE TABLE IF NOT EXISTS reports (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, project_id TEXT NOT NULL, activity_id TEXT NOT NULL,
-  source TEXT NOT NULL, columns TEXT NOT NULL DEFAULT '[]', filter TEXT, group_by TEXT, aggregates TEXT NOT NULL DEFAULT '[]',
+  source TEXT NOT NULL, columns TEXT NOT NULL DEFAULT '[]', filter_formula TEXT, group_by TEXT, aggregates TEXT NOT NULL DEFAULT '[]',
   created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS activity_groups (
   id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT, created_at TEXT NOT NULL);
@@ -209,6 +209,8 @@ _COLUMNS = [
     ("holes", "assigned_to", "TEXT"),
     ("users", "notifications_seen_at", "TEXT"),
     ("posts", "edited", "INTEGER NOT NULL DEFAULT 0"),
+    ("workflows", "header_id", "TEXT"),
+    ("dispatches", "header_values", "TEXT"),
 ]
 
 

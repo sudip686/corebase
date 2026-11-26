@@ -25,7 +25,7 @@ function Cards() {
   return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Site Settings" }]} title="Site Settings" />
     <div class="cards6">
       ${card("Logging", "Configure lists, tables, fields and headers used to log drill holes.", [["Lists", "/configuration/lists"], ["Tables", "/configuration/tables"], ["Fields", "/configuration/fields"], ["Headers", "/configuration/headers"]])}
-      ${card("Sampling", "Configure sample lists, dispatch fields and analysis workflows.", [["Sample Lists", "/configuration/sampling?tab=analytes"], ["Lab Services", "/configuration/sampling?tab=services"], ["Reference Material", "/configuration/sampling?tab=crms"], ["Analysis Workflows", "/configuration/sampling?tab=workflows"]])}
+      ${card("Sampling", "Configure sample lists, dispatch fields and analysis workflows.", [["Sample Lists", "/configuration/sampling?tab=analytes"], ["Lab Services", "/configuration/sampling?tab=services"], ["Reference Material", "/configuration/sampling?tab=crms"], ["Dispatch Headers", "/configuration/headers"], ["Analysis Workflows", "/configuration/sampling?tab=workflows"]])}
       ${card("Validations and Workflows", "Formula rules that check header fields and table rows.", [["Validations", "/configuration/validations"]])}
       ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups", "/configuration/groups"], ["Projects", "/configuration/projects"], ["Grids", "/configuration/grids"]])}
       ${card("Integrations", "Connect CoreBase to other systems.", [["API (planned)"]])}

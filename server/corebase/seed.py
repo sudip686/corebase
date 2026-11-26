@@ -139,5 +139,13 @@ def seed_sampling(db: Session) -> None:
                        "certified": dumps({au: {"expected": "1.0", "sd": "0.05"}, cu: {"expected": "500", "sd": "20"}}), "created_at": t})
     db.insert("crms", {"id": new_id(), "code": "BLANK-1", "kind": "blank", "supplier": "Demo CRM supplier",
                        "certified": "{}", "created_at": t})
+    prio = _list(db, "Dispatch Priority", "Dispatch", [("STD", "Standard", ""), ("RUSH", "Rush", "")])
+    dh = new_id()
+    db.insert("headers", {"id": dh, "name": "Demo Dispatch Header", "category": "Dispatch", "description": "Lab submittal details",
+                          "fields": dumps([{"id": new_id(), "name": "Client Contact", "type": "text", "required": True, "section": ""},
+                                           {"id": new_id(), "name": "Priority", "type": "list", "list_id": prio, "required": True, "section": ""},
+                                           {"id": new_id(), "name": "Instructions", "type": "text", "section": ""},
+                                           {"id": new_id(), "name": "Ship Date", "type": "date", "section": ""}]),
+                          "created_at": t, "updated_at": t})
     db.insert("workflows", {"id": new_id(), "name": "Demo Gold + Copper", "description": "Prep, fire assay Au, ICP Cu",
-                            "service_ids": dumps([prep, fa, icp]), "created_at": t, "updated_at": t})
+                            "service_ids": dumps([prep, fa, icp]), "header_id": dh, "created_at": t, "updated_at": t})

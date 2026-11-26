@@ -49,13 +49,16 @@ function CrmModal({ c, analytes, onClose, onDone }) {
 }
 
 function WorkflowModal({ w, services, onClose, onDone }) {
-  const [d, setD] = useState(w || { name: "", description: "", serviceIds: [] });
+  const [d, setD] = useState(w || { name: "", description: "", serviceIds: [], headerId: "" });
+  const headers = useLoad(() => api.get("/config/headers"), []);
   const go = () => (w ? api.put(`/config/workflows/${w.id}`, d) : api.post("/config/workflows", d)).then(() => { onDone(); onClose(); }, toastError);
   const pick = (type) => services.filter((s) => s.serviceType === type).map((s) => html`<label class="check"><input type="checkbox" checked=${d.serviceIds.includes(s.id)}
     onChange=${(e) => setD({ ...d, serviceIds: e.target.checked ? [...d.serviceIds, s.id] : d.serviceIds.filter((x) => x !== s.id) })} />${s.code}<span class="muted small">${s.description}</span></label>`);
   return html`<${Modal} title=${w ? "Edit Analysis Workflow" : "Create Workflow"} icon="db" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!d.name} onClick=${go}>${w ? "Save Packages" : "Create Workflow"}</button>`}>
     <${Field} label="Name" required><input value=${d.name} onInput=${(e) => setD({ ...d, name: e.target.value })} /></${Field}>
     <${Field} label="Description"><input value=${d.description} onInput=${(e) => setD({ ...d, description: e.target.value })} /></${Field}>
+    <${Field} label="Dispatch Header"><select value=${d.headerId || ""} onChange=${(e) => setD({ ...d, headerId: e.target.value })}><option value="">None</option>${(headers.data?.items || []).map((h) => html`<option value=${h.id}>${h.name}</option>`)}</select>
+      <span class="small muted">Fields filled in for each dispatch (client, instructions…). Build headers in Site Settings → Logging → Headers.</span></${Field}>
     <${Field} label="Sample Prep">${pick("prep")}</${Field}><${Field} label="Sample Analysis">${pick("analysis")}</${Field}>
   </${Modal}>`;
 }
@@ -97,18 +100,39 @@ export function SamplingSettings({ tab = "analytes" }) {
   </div>`;
 }
 
+// ================================================================ dispatch header fields
+function HeaderInputs({ header, values, issues = [], lists = {}, disabled, onChange, onCommit }) {
+  if (!header) return null;
+  const err = (id) => issues.filter((i) => i.field === id).map((i) => i.message).join(" · ");
+  return html`<div class="form-grid">${header.fields.filter((f) => f.type !== "file").map((f) => {
+    const v = values[f.id] ?? ""; const set = (x) => onChange({ ...values, [f.id]: x });
+    const input = f.type === "list" ? html`<select disabled=${disabled} value=${v} onChange=${(e) => { set(e.target.value); onCommit?.({ [f.id]: e.target.value }); }}><option value="">${f.name}</option>${(lists[f.list_id] || []).map((o) => html`<option value=${o.value}>${o.value}${o.description ? " – " + o.description : ""}</option>`)}</select>`
+      : f.type === "checkbox" ? html`<input type="checkbox" disabled=${disabled} checked=${!!v} onChange=${(e) => { set(e.target.checked); onCommit?.({ [f.id]: e.target.checked }); }} />`
+      : html`<input type=${f.type === "date" ? "date" : "text"} disabled=${disabled} value=${v} onInput=${(e) => set(e.target.value)} onBlur=${(e) => onCommit?.({ [f.id]: e.target.value })} />`;
+    return html`<${Field} label=${f.name} required=${f.required} error=${err(f.id)}>${input}</${Field}>`; })}</div>`;
+}
+
+function useListOptions(header) {
+  const ids = (header?.fields || []).filter((f) => f.list_id).map((f) => f.list_id).join(",");
+  const ld = useLoad(() => (ids ? Promise.all(ids.split(",").map((id) => api.get(`/config/lists/${id}`).catch(() => null))) : Promise.resolve([])), [ids]);
+  return Object.fromEntries((ld.data || []).filter(Boolean).map((l) => [l.id, l.values.filter((v) => v.active)]));
+}
+
 // ================================================================ project → Sample Dispatch
 function NewDispatch({ projectId, onClose }) {
   const cfg = useLoad(() => api.get("/sampling/config"), []);
   const holes = useLoad(() => api.get(`/projects/${projectId}/samples`), [projectId]);
-  const [wf, setWf] = useState(""); const [lab, setLab] = useState(""); const [sel, setSel] = useState(null); const [busy, setBusy] = useState(false);
+  const [wf, setWf] = useState(""); const [lab, setLab] = useState(""); const [sel, setSel] = useState(null); const [busy, setBusy] = useState(false); const [hv, setHv] = useState({});
+  const workflow = (cfg.data?.workflows || []).find((w) => w.id === wf) || cfg.data?.workflows[0];
+  const lists = useListOptions(workflow?.header);
   const eligible = (holes.data?.items || []).filter((s) => !s.dispatched);
   const byHole = {}; eligible.forEach((s) => { (byHole[s.holeId] ||= { holeNumber: s.holeNumber, n: 0 }).n++; });
   const chosen = sel ?? Object.keys(byHole);
-  const go = async () => { setBusy(true); try { const d = await api.post(`/projects/${projectId}/dispatches`, { workflowId: wf || cfg.data.workflows[0].id, laboratory: lab, holeIds: chosen }); onClose(); navigate(`/dispatches/${d.id}`); } catch (e) { toastError(e); setBusy(false); } };
+  const go = async () => { setBusy(true); try { const d = await api.post(`/projects/${projectId}/dispatches`, { workflowId: wf || cfg.data.workflows[0].id, laboratory: lab, holeIds: chosen, headerValues: hv }); onClose(); navigate(`/dispatches/${d.id}`); } catch (e) { toastError(e); setBusy(false); } };
   return html`<${Modal} title="New Sample Dispatch" icon="db" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${busy || !chosen.length || !cfg.data?.workflows.length} onClick=${go}>Save</button>`}>
     <${Field} label="Analysis Workflow" required><select value=${wf} onChange=${(e) => setWf(e.target.value)}>${(cfg.data?.workflows || []).map((w) => html`<option value=${w.id}>${w.name}</option>`)}</select></${Field}>
     <${Field} label="Laboratory"><input value=${lab} onInput=${(e) => setLab(e.target.value)} placeholder="Laboratory name" /></${Field}>
+    ${workflow?.header && html`<div class="section-title">${workflow.header.name}</div><${HeaderInputs} header=${workflow.header} values=${hv} lists=${lists} onChange=${setHv} />`}
     <${Field} label="Drill holes with samples to dispatch">${Object.entries(byHole).map(([id, h]) => html`<label class="check"><input type="checkbox" checked=${chosen.includes(id)}
       onChange=${(e) => setSel(e.target.checked ? [...chosen, id] : chosen.filter((x) => x !== id))} />${h.holeNumber}<span class="muted small">${h.n} samples</span></label>`)}
       ${holes.data && !eligible.length && html`<span class="muted small">No undispatched samples.</span>`}</${Field}>
@@ -153,10 +177,12 @@ function StatusModal({ results, onClose, onApply }) {
 
 export function DispatchPage({ id, tab = "samples", user }) {
   const ld = useLoad(() => api.get(`/dispatches/${id}`), [id]);
-  const [sel, setSel] = useState([]); const [modal, setModal] = useState(null);
+  const [sel, setSel] = useState([]); const [modal, setModal] = useState(null); const [hv, setHv] = useState(null);
+  const lists = useListOptions(ld.data?.header);
   if (ld.error) return html`<div class="page-body"><${ErrorBox} error=${ld.error} /></div>`;
   if (!ld.data) return html`<${Loading} />`;
   const d = ld.data;
+  const commitHeader = (vals) => api.patch(`/dispatches/${d.id}/header`, { values: vals }).then((r) => { ld.setData(r); setHv(null); }, toastError);
   const act = (p) => p.then((r) => ld.setData(r.dispatch || r), toastError);
   const dl = () => { location.href = `/api/dispatches/${d.id}/submittal.csv?access_token=${encodeURIComponent(session.token || "")}`; };
   const res = {}; d.results.forEach((r) => { res[`${r.sampleId}|${r.analyteId}`] = r; });
@@ -171,6 +197,8 @@ export function DispatchPage({ id, tab = "samples", user }) {
       ${d.status === "draft" && html`<button class="btn" onClick=${() => setModal("delete")}><${Icon} name="trash" />Delete</button><button class="btn primary" onClick=${() => act(api.post(`/dispatches/${d.id}/dispatch`))}>Dispatch</button>`}
       ${d.status !== "draft" && html`<${CertificateUpload} dispatch=${d} onDone=${(x) => ld.setData(x)} />`}
       ${d.results.length > 0 && user.isAdmin && html`<button class="btn primary" onClick=${() => api.post(`/dispatches/${d.id}/release`).then((r) => { ld.setData(r.dispatch); toast(`Released ${r.released} result(s)` + (r.held ? `, ${r.held} failed result(s) held` : "")); }, toastError)}>Release Results</button>`}</div>
+    ${d.header && html`<div class="card"><div class="card-title">${d.header.name}</div><div class="card-body">
+      <${HeaderInputs} header=${d.header} values=${hv || d.headerValues} issues=${d.headerIssues} lists=${lists} disabled=${d.status !== "draft"} onChange=${setHv} onCommit=${commitHeader} /></div></div>`}
     ${tab === "samples" && html`<div class="card"><table class="grid"><thead><tr><th>Sample ID</th><th>Type</th><th>CRM Code</th><th>Parent</th><th>Hole</th><th>From</th><th>To</th></tr></thead><tbody>
       ${d.samples.map((s) => html`<tr><td>${s.sampleId}</td><td>${TYPE_LABEL[s.type] || s.type}</td><td>${s.crm}</td><td>${s.parent}</td><td><a href=${"#/holes/" + s.holeId}>${s.holeNumber}</a></td><td class="num">${s.from}</td><td class="num">${s.to}</td></tr>`)}</tbody></table></div>`}
     ${tab === "results" && html`${sel.length > 0 && html`<div class="bulkbar">${sel.length} selected<button class="btn" onClick=${() => setModal("status")}><${Icon} name="state" />Change Status</button></div>`}

@@ -45,8 +45,10 @@ def crm_dict(c):
 
 
 def workflow_dict(w):
+    from ..services import header_def
     return {"id": w["id"], "name": w["name"], "description": w["description"] or "",
-            "serviceIds": loads(w["service_ids"], []), "modifiedOn": w["updated_at"]}
+            "serviceIds": loads(w["service_ids"], []), "modifiedOn": w["updated_at"], "headerId": w.get("header_id") or "",
+            "header": header_def(g.db, w.get("header_id")) if w.get("header_id") else None}
 
 
 def _dec(v, label, required=False):
@@ -211,7 +213,10 @@ def create_workflow():
     _unique("workflows", "name", name)
     known = {s["id"] for s in g.db.all("SELECT id FROM lab_services")}
     t = now()
-    w = {"id": new_id(), "name": name, "description": str(d.get("description", "")).strip(),
+    hid = d.get("headerId") or None
+    if hid and not g.db.one("SELECT id FROM headers WHERE id = ?", [hid]):
+        raise ApiError(422, "INVALID", "Unknown dispatch header.")
+    w = {"id": new_id(), "name": name, "description": str(d.get("description", "")).strip(), "header_id": hid,
          "service_ids": dumps([s for s in d.get("serviceIds") or [] if s in known]), "created_at": t, "updated_at": t}
     g.db.insert("workflows", w)
     return jsonify(workflow_dict(w)), 201
@@ -233,6 +238,10 @@ def save_workflow(wid):
     if "serviceIds" in d:
         known = {s["id"] for s in g.db.all("SELECT id FROM lab_services")}
         upd["service_ids"] = dumps([s for s in d["serviceIds"] if s in known])
+    if "headerId" in d:
+        if d["headerId"] and not g.db.one("SELECT id FROM headers WHERE id = ?", [d["headerId"]]):
+            raise ApiError(422, "INVALID", "Unknown dispatch header.")
+        upd["header_id"] = d["headerId"] or None
     g.db.update("workflows", wid, upd)
     return jsonify(workflow_dict({**w, **upd}))
 
@@ -312,8 +321,12 @@ def dispatch_dict(d, full=False):
     out = {"id": d["id"], "projectId": d["project_id"], "number": d["number"], "workflowId": d["workflow_id"],
            "workflowName": w["name"] if w else "", "laboratory": d["laboratory"] or "", "notes": d["notes"] or "",
            "status": d["status"], "sampleCount": n, "createdBy": user_name(g.db, d["created_by"]),
-           "createdOn": d["created_at"], "dispatchedOn": d.get("dispatched_at"), "releasedOn": d.get("released_at")}
+           "createdOn": d["created_at"], "dispatchedOn": d.get("dispatched_at"), "releasedOn": d.get("released_at"),
+           "headerValues": loads(d.get("header_values"), {})}
     if full:
+        wf = g.db.one("SELECT * FROM workflows WHERE id = ?", [d["workflow_id"]])
+        out["header"] = workflow_dict(wf)["header"] if wf else None
+        out["headerIssues"] = _dispatch_header_issues(out["header"], out["headerValues"])
         out["samples"] = [{"id": s["id"], "sampleId": s["sample_id"], "holeId": s["hole_id"], "from": s["depth_from"],
                            "to": s["depth_to"], "type": s["sample_type"], "crm": s["crm_code"] or "", "parent": s["parent_sample"] or "",
                            "holeNumber": (g.db.one("SELECT hole_number FROM holes WHERE id = ?", [s["hole_id"]]) or {}).get("hole_number", "")}
@@ -324,7 +337,24 @@ def dispatch_dict(d, full=False):
         out["analytes"] = [analyte_dict(a) for a in _workflow_analytes(d["workflow_id"])]
         out["results"] = [{"id": r["id"], "sampleId": r["sample_id"], "analyteId": r["analyte_id"], "raw": r["raw"],
                            "value": r["value"], "status": r["status"], "reason": r["reason"] or "", "released": bool(r["released"])}
-                          for r in g.db.all("SELECT * FROM results WHERE dispatch_id = ? AND current = 1", [d["id"]])]
+                          for r in g.db.all("SELECT * FROM results WHERE dispatch_id = ? AND is_current = 1", [d["id"]])]
+    return out
+
+
+def _dispatch_header_issues(header, values):
+    from ..domain import validation as V
+    from ..services import list_values_map
+    return [i.as_dict() for i in V.validate_header(header["fields"], values, list_values_map(g.db))] if header else []
+
+
+def _clean_header_values(header, raw):
+    from ..domain import validation as V
+    out = {}
+    for f in (header or {}).get("fields", []):
+        if f["type"] != "file" and f["id"] in (raw or {}):
+            v = V.coerce_value(f, raw[f["id"]])
+            if v is not None:
+                out[f["id"]] = v
     return out
 
 
@@ -383,9 +413,11 @@ def create_dispatch(pid):
     if not samples:
         raise ApiError(422, "NO_SAMPLES", "There are no undispatched samples in the selected drill holes.")
     n = g.db.one("SELECT COUNT(*) AS n FROM dispatches WHERE project_id = ?", [pid])["n"] + 1
+    wf = workflow_dict(g.db.one("SELECT * FROM workflows WHERE id = ?", [d["workflowId"]]))
     row = {"id": new_id(), "project_id": pid, "number": f"DSP-{n:04d}", "workflow_id": d["workflowId"],
            "laboratory": str(d.get("laboratory") or "").strip(), "notes": str(d.get("notes") or "").strip(),
-           "status": "draft", "created_by": g.user["id"], "created_at": now()}
+           "status": "draft", "created_by": g.user["id"], "created_at": now(),
+           "header_values": dumps(_clean_header_values(wf["header"], d.get("headerValues")))}
     g.db.insert("dispatches", row)
     for s in samples:
         g.db.insert("dispatch_samples", {"id": new_id(), "dispatch_id": row["id"], "sample_id": s["sampleId"], "hole_id": s["holeId"],
@@ -412,12 +444,32 @@ def delete_dispatch(did):
     return jsonify(ok=True)
 
 
+@bp.patch("/dispatches/<did>/header")
+@login_required
+def save_dispatch_header(did):
+    d = _get_dispatch(did, "edit")
+    if d["status"] != "draft":
+        raise ApiError(409, "NOT_DRAFT", "The dispatch header can only be changed while the dispatch is a draft.")
+    wf = g.db.one("SELECT * FROM workflows WHERE id = ?", [d["workflow_id"]])
+    header = workflow_dict(wf)["header"] if wf else None
+    vals = {**loads(d.get("header_values"), {}), **_clean_header_values(header, (request.get_json(silent=True) or {}).get("values"))}
+    for f in (header or {}).get("fields", []):
+        if f["id"] in ((request.get_json(silent=True) or {}).get("values") or {}) and vals.get(f["id"]) in (None, ""):
+            vals.pop(f["id"], None)
+    g.db.update("dispatches", did, {"header_values": dumps(vals)})
+    return jsonify(dispatch_dict(g.db.one("SELECT * FROM dispatches WHERE id = ?", [did]), True))
+
+
 @bp.post("/dispatches/<did>/dispatch")
 @login_required
 def send_dispatch(did):
     d = _get_dispatch(did, "edit")
     if d["status"] != "draft":
         raise ApiError(409, "NOT_DRAFT", "This dispatch has already been sent.")
+    wf = g.db.one("SELECT * FROM workflows WHERE id = ?", [d["workflow_id"]])
+    missing = _dispatch_header_issues(workflow_dict(wf)["header"] if wf else None, loads(d.get("header_values"), {}))
+    if missing:
+        raise ApiError(422, "HEADER_INCOMPLETE", "Complete the dispatch header before dispatching.", errors=missing)
     g.db.update("dispatches", did, {"status": "dispatched", "dispatched_at": now()})
     emit(g.db, g.user, "dispatch.sent", f"Dispatched {d['number']} to {d['laboratory'] or 'the laboratory'}", project_id=d["project_id"])
     return jsonify(dispatch_dict({**d, "status": "dispatched", "dispatched_at": now()}, True))
@@ -431,6 +483,8 @@ def submittal(did):
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
     w.writerow(["Dispatch", info["number"], "Laboratory", info["laboratory"], "Workflow", info["workflowName"]])
+    for f in (info["header"] or {}).get("fields", []):
+        w.writerow([f["name"], info["headerValues"].get(f["id"], "")])
     w.writerow(["Sample ID", "Sample Type", "CRM Code", "Hole", "From", "To"])
     for s in info["samples"]:
         w.writerow([s["sampleId"], s["type"], s["crm"], s["holeNumber"], s["from"] or "", s["to"] or ""])
@@ -512,10 +566,10 @@ def import_certificate(did):
     counts: dict[str, int] = {}
     for sid, a, raw, val, note in parsed:
         status, why = _status_for(samples[sid], a, val, crms, values)
-        g.db.execute("UPDATE results SET current = 0 WHERE dispatch_id = ? AND sample_id = ? AND analyte_id = ?", [did, sid, a["id"]])
+        g.db.execute("UPDATE results SET is_current = 0 WHERE dispatch_id = ? AND sample_id = ? AND analyte_id = ?", [did, sid, a["id"]])
         g.db.insert("results", {"id": new_id(), "dispatch_id": did, "certificate_id": cid, "sample_id": sid, "analyte_id": a["id"],
                                 "raw": raw, "value": None if val is None else str(val), "status": status,
-                                "reason": "; ".join(x for x in (note, why) if x), "current": 1, "released": 0})
+                                "reason": "; ".join(x for x in (note, why) if x), "is_current": 1, "released": 0})
         counts[status] = counts.get(status, 0) + 1
     g.db.update("dispatches", did, {"status": "results"})
     emit(g.db, g.user, "certificate.imported", f"Imported certificate v{version} for {d['number']}", project_id=d["project_id"])
@@ -548,7 +602,7 @@ def change_status(did):
 @admin_required
 def release(did):
     d = _get_dispatch(did, "edit")
-    rows = g.db.all("SELECT * FROM results WHERE dispatch_id = ? AND current = 1", [did])
+    rows = g.db.all("SELECT * FROM results WHERE dispatch_id = ? AND is_current = 1", [did])
     held = [r for r in rows if r["status"] == "failed"]
     ok = [r for r in rows if r["status"] != "failed"]
     for r in ok:
@@ -565,7 +619,7 @@ def hole_results(hid):
     hole, _ = require_hole(hid)
     rows = g.db.all("SELECT r.*, s.depth_from, s.depth_to, s.sample_type FROM results r JOIN dispatch_samples s "
                     "ON s.dispatch_id = r.dispatch_id AND s.sample_id = r.sample_id "
-                    "WHERE s.hole_id = ? AND r.current = 1 AND r.released = 1", [hid])
+                    "WHERE s.hole_id = ? AND r.is_current = 1 AND r.released = 1", [hid])
     analytes = {a["id"]: analyte_dict(a) for a in g.db.all("SELECT * FROM analytes")}
     samples: dict[str, dict] = {}
     for r in rows:
@@ -593,7 +647,7 @@ def qaqc_data():
     rows = g.db.all("SELECT r.*, s.sample_type, s.crm_code, s.parent_sample, d.number, d.project_id, c.created_at AS cert_date "
                     "FROM results r JOIN dispatch_samples s ON s.dispatch_id = r.dispatch_id AND s.sample_id = r.sample_id "
                     "JOIN dispatches d ON d.id = r.dispatch_id JOIN certificates c ON c.id = r.certificate_id "
-                    "WHERE r.current = 1 AND r.analyte_id = ?", [analyte_id])
+                    "WHERE r.is_current = 1 AND r.analyte_id = ?", [analyte_id])
     rows = [r for r in rows if r["project_id"] in allowed and (not pid or r["project_id"] == pid)]
     rows.sort(key=lambda r: (r["cert_date"], r["sample_id"]))
     out = {"analyte": analyte_dict(a), "kind": kind, "points": []}

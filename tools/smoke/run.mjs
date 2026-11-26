@@ -93,7 +93,9 @@ await call("PUT", `/holes/${hole.id}/striplog`, { columns: [{ tableId: lith.id, 
 await call("POST", "/posts", { body: "Smoke test post", holeId: hole.id });
 const tpl = await call("POST", "/export-templates", { projectId: proj.id, name: "Smoke template", files: [{ name: "collar", source: "header" }] });
 const cfg = await call("GET", "/sampling/config");
-const disp = await call("POST", `/projects/${proj.id}/dispatches`, { workflowId: cfg.workflows[0].id, laboratory: "Demo Lab", holeIds: [hole.id] });
+const dh = cfg.workflows[0].header.fields;
+const hv = Object.fromEntries(dh.filter((f) => f.required).map((f) => [f.id, f.type === "list" ? "RUSH" : "Smoke contact"]));
+const disp = await call("POST", `/projects/${proj.id}/dispatches`, { workflowId: cfg.workflows[0].id, laboratory: "Demo Lab", holeIds: [hole.id], headerValues: hv });
 await call("POST", `/dispatches/${disp.id}/dispatch`);
 await call("POST", `/dispatches/${disp.id}/certificates`, undefined, { file: file("cert.csv", `SAMPLE,Au_ppm,Cu_ppm\nSM1${RUN},0.5,100\nSM2${RUN},1.01,498\nSM3${RUN},0.52,104\n`) });
 await call("POST", `/dispatches/${disp.id}/release`);
@@ -176,7 +178,8 @@ await check(`/configuration/projects/${proj.id}`, ["Assign Activities", "Activit
 await check(`/configuration/users/${users[0].id}`, ["Administrator", "Set Password"]);
 for (const t of ["analytes", "services", "crms", "workflows"]) await check(`/configuration/sampling?tab=${t}`, ["Sampling", "New"]);
 await check("/configuration/sampling?tab=crms", ["Certified Results"], ["New"]);
-for (const t of ["samples", "results", "certificates"]) await check(`/dispatches/${disp.id}?tab=${t}`, [disp.number]);
+for (const t of ["samples", "results", "certificates"]) await check(`/dispatches/${disp.id}?tab=${t}`, [disp.number, "Demo Dispatch Header", "Client Contact"]);
+await check(`/projects/${proj.id}/drillhole?tab=dispatch`, ["There are no samples to dispatch"]);
 await check("/configuration/validations", ["Validations and Workflows", "Validations"]);
 await check("/configuration/validations/new", ["Formula (true when the data is valid)", "Inputs", "Functions", "Severity"]);
 await check(`/projects/${proj.id}/drillhole`, ["Assign", "Only the assignee"], ["More actions", "Assign"]);

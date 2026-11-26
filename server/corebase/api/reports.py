@@ -21,7 +21,7 @@ def report_dict(r: dict) -> dict:
     p = g.db.one("SELECT name FROM projects WHERE id = ?", [r["project_id"]])
     return {"id": r["id"], "name": r["name"], "description": r["description"] or "", "projectId": r["project_id"],
             "projectName": p["name"] if p else "", "activityId": r["activity_id"], "source": r["source"],
-            "columns": loads(r["columns"], []), "filter": r["filter"] or "", "groupBy": r["group_by"] or "",
+            "columns": loads(r["columns"], []), "filter": r["filter_formula"] or "", "groupBy": r["group_by"] or "",
             "aggregates": loads(r["aggregates"], []), "createdBy": user_name(g.db, r["created_by"]),
             "createdOn": r["created_at"], "modifiedOn": r["updated_at"], "canEdit": bool(g.user["is_admin"]) or r["created_by"] == g.user["id"]}
 
@@ -73,7 +73,7 @@ def run_report(r: dict, limit: int | None = None) -> dict:
     by_key = {c["key"]: c for c in cols}
     names = {c["name"]: c["key"] for c in cols}
     rows = _rows(r["project_id"], r["activity_id"], r["source"], cols)
-    flt = (r.get("filter") or "").strip()
+    flt = (r.get("filter_formula") or "").strip()
     if flt:
         node = F.compile_formula(flt)
         kept = []
@@ -147,12 +147,12 @@ def _clean(d: dict, current: dict | None = None) -> dict:
     cols = source_columns(activity_bundle(g.db, aid), source)
     keys = {c["key"] for c in cols}
     names = {c["name"] for c in cols}
-    flt = str(d.get("filter", current["filter"] if current else "") or "").strip()
+    flt = str(d.get("filter", current["filter_formula"] if current else "") or "").strip()
     if flt:
         problems = F.check(flt, names)
         if problems:
             raise ApiError(422, "INVALID_FORMULA", f"Filter: {problems[0]}")
-    out = {"project_id": pid, "activity_id": aid, "source": source, "filter": flt}
+    out = {"project_id": pid, "activity_id": aid, "source": source, "filter_formula": flt}
     if "name" in d:
         out["name"] = str(d["name"]).strip()
         if not out["name"]:
