@@ -179,6 +179,7 @@ await check(`/projects/${proj.id}/drillhole`, ["Assign", "Only the assignee"], [
 await check(`/projects/${proj.id}/drillhole`, ["Add New Filter", "Has coordinates", "Prospect_Name"], ["Filter", "+ Add New"]);
 await check("/home", ["Release", "Build"], ["What's New"]);
 await check("/home", ["All Events"], ["Notifications"]);
+await check(`/configuration/lists/${lists[0].id}`, ["Import CSV", "Export"]);
 await check("/nope", ["Page not found"]);
 await check(`/projects/${proj.id}/drillhole`, ["Delete Drill Hole", "to confirm"], ["More actions", "Delete"]);
 await check(`/projects/${proj.id}/drillhole`, ["Export Options", "Date Format"], ["More actions", "Export"]);

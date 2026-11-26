@@ -1,7 +1,7 @@
 // SCR-50 Site Settings + library collections and builders (Lists, Tables, Headers, Activities, Projects, Users).
 import { SamplingSettings } from "./sampling.js";
 import { ValidationsList, ValidationEditor } from "./validations.js";
-import { html, useState, useEffect, api, useLoad, Loading, ErrorBox, Icon, PageHead, Empty, Menu, Modal, Field, Search, Section, Panel,
+import { html, useState, useEffect, useRef, session, api, useLoad, Loading, ErrorBox, Icon, PageHead, Empty, Menu, Modal, Field, Search, Section, Panel,
   TypedDelete, fmtDate, navigate, toast, toastError, useSort, sortBy } from "../lib.js";
 
 const KINDS = {
@@ -41,6 +41,7 @@ function Collection({ kind }) {
   const open = (x) => navigate(`/configuration/${kind}/${x.id}`);
   const remove = (x) => api.del(kind === "grids" ? `/config/grids/${x.id}` : kind === "projects" ? `/projects/${x.id}?confirm=${encodeURIComponent(x.name)}` : `${k.api}/${x.id}`).then(() => { toast(`Deleted ${x.name}`); reload(); });
   const f = items.find((x) => x.id === focus);
+  const clone = (x) => api.post(kind === "projects" ? `/projects/${x.id}/clone` : `/config/${kind}/${x.id}/clone`).then((r) => { toast(`Cloned to ${r.name}`); reload(); }, toastError);
   return html`<div class="page"><div class="page-body">
     <${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: k.group }]} title=${k.group} tabs=${tabs} />
     <div class="toolbar"><span class="muted small">${items.length} ${k.label}</span><span class="spacer"></span><${Search} value=${q} onInput=${setQ} />
@@ -63,7 +64,7 @@ function Collection({ kind }) {
           <td><a onClick=${() => open(x)}>${x.name}</a> ${x.special_type && x.special_type !== "none" && html`<span class="badge special">${x.special_type.toUpperCase()}</span>`}</td>
           <td>${x.description}</td><td>${kind === "projects" ? x.location : x.category}</td>${kind === "tables" && html`<td>${RULES[x.rule_type]}</td>`}
           <td>${fmtDate(x.created_at || x.createdOn)}</td><td>${fmtDate(x.updated_at || x.lastUpdated || x.modifiedOn)}</td>
-          <td class="menu"><${Menu} items=${[{ label: "Edit", icon: "edit", onClick: () => open(x) }, { label: "Delete", icon: "trash", onClick: () => setDel(x) }]} /></td></tr>`)}</tbody></table>`}</div>
+          <td class="menu"><${Menu} items=${[{ label: "Edit", icon: "edit", onClick: () => open(x) }, { label: "Clone", icon: "copy", onClick: () => clone(x) }, { label: "Delete", icon: "trash", onClick: () => setDel(x) }]} /></td></tr>`)}</tbody></table>`}</div>
   </div>
   <${Panel} open=${true}>${f ? html`<${Section} title=${f.name}><dl><dt>Description</dt><dd>${f.description || "—"}</dd>${f.email && html`<dt>Email</dt><dd>${f.email}</dd>`}
       <dt>Created On</dt><dd>${fmtDate(f.created_at || f.createdOn)}</dd></dl><a onClick=${() => open(f)}>Open</a></${Section}>`
@@ -132,6 +133,8 @@ const cleanDefs = (defs) => defs.map((d) => ({ ...d, min: d.min === "" ? undefin
 // ------------------------------------------------------------------ list editor
 function ListEditor({ id }) {
   const e = useEditor("lists", id, { name: "", description: "", category: "", values: [] });
+  const listFile = useRef();
+  const importCsv = (file) => { const fd = new FormData(); fd.append("file", file); api.post(`/config/lists/${id}/import`, fd).then((r) => { toast(`${r.added} added, ${r.updated} updated`); e.ld.reload(); }, toastError); };
   if (!e.draft) return e.ld.error ? html`<${ErrorBox} error=${e.ld.error} />` : html`<${Loading} />`;
   const d = e.draft; const vals = d.values || [];
   const setV = (i, p) => e.set({ values: vals.map((v, j) => (j === i ? { ...v, ...p } : v)) });
@@ -140,7 +143,10 @@ function ListEditor({ id }) {
     left=${html`<${Field} label="Name" required><input value=${d.name} onInput=${(x) => e.set({ name: x.target.value })} /></${Field}>
       <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(x) => e.set({ description: x.target.value })} /></${Field}>
       <${Field} label="Category"><input value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>`}
-    right=${html`<div class="section-title">Edit List</div><table class="deflist"><thead><tr><th>#</th><th>Active</th><th>Colour</th><th>Value *</th><th>Description</th><th></th></tr></thead>
+    right=${html`<div class="row"><div class="section-title">Edit List</div><span class="spacer"></span>
+      ${!e.isNew && html`<button class="btn" onClick=${() => listFile.current.click()}><${Icon} name="upload" />Import CSV</button>
+        <button class="btn" onClick=${() => (location.href = `/api/config/lists/${id}/export?access_token=${encodeURIComponent(session.token || "")}`)}><${Icon} name="download" />Export</button>
+        <input type="file" accept=".csv" hidden ref=${listFile} onChange=${(x) => x.target.files[0] && importCsv(x.target.files[0])} />`}</div><table class="deflist"><thead><tr><th>#</th><th>Active</th><th>Colour</th><th>Value *</th><th>Description</th><th></th></tr></thead>
       <tbody>${vals.map((v, i) => html`<tr><td class="muted">${i + 1}</td><td><input type="checkbox" aria-label="Active" checked=${v.active !== false} onChange=${(x) => setV(i, { active: x.target.checked })} /></td>
         <td><input type="color" class="swatch" aria-label="Colour" value=${v.colour || "#ffffff"} onInput=${(x) => setV(i, { colour: x.target.value })} /></td>
         <td><input type="text" aria-label="Value" value=${v.value} onInput=${(x) => setV(i, { value: x.target.value })} /></td>

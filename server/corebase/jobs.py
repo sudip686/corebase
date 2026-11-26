@@ -7,6 +7,7 @@ re-runs it without duplicates (E09-S08/S09).
 from __future__ import annotations
 
 import csv
+import difflib
 import hashlib
 import io
 import logging
@@ -293,7 +294,13 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
             for i, d in colmap.items():
                 raw = r[i].strip()
                 for iss in V.validate_value({**d, "required": False}, raw, lv):
-                    problem(name, ln, hole, head[i], raw, iss.code, iss.message)
+                    msg = iss.message
+                    if iss.code == "LIST_VALUE_UNKNOWN":
+                        close = difflib.get_close_matches(raw, sorted(lv.get(d.get("list_id"), set())), n=1, cutoff=0.5) or \
+                            [v for v in lv.get(d.get("list_id"), set()) if v.lower() == raw.lower()]
+                        if close:
+                            msg += f" (did you mean {close[0]}?)"
+                    problem(name, ln, hole, head[i], raw, iss.code, msg)
                 cv = V.coerce_value(d, raw)
                 if cv is not None:
                     vals[d["id"]] = cv

@@ -110,20 +110,30 @@ function MappingStep({ preview, mapping, setMapping }) {
     </div>`; })}</div>`;
 }
 
+const signature = (cols) => [...cols].map((c) => c.toLowerCase()).sort().join("|");
+function loadPresets(activityId) { try { return JSON.parse(localStorage.getItem("corebase.mapping." + activityId) || "{}"); } catch { return {}; } }
+
 function ImportDialog({ project, onClose, onDone }) {
   const [files, setFiles] = useState([]); const [over, setOver] = useState(false); const [activityId, setA] = useState(project.activities[0]?.id || "");
   const [step, setStep] = useState(1); const [preview, setPreview] = useState(null); const [mapping, setMapping] = useState({});
-  const [existing, setExisting] = useState("update"); const [busy, setBusy] = useState(false);
+  const [existing, setExisting] = useState("update"); const [busy, setBusy] = useState(false); const [savePreset, setSavePreset] = useState(true);
   const input = useRef();
   const add = (list) => setFiles((f) => [...f, ...[...list].filter((x) => x.name.toLowerCase().endsWith(".csv"))]);
   const form = () => { const fd = new FormData(); fd.append("activityId", activityId); files.forEach((f) => fd.append("files", f)); return fd; };
   const next = async () => {
     setBusy(true);
-    try { const p = await api.post(`/projects/${project.id}/imports/preview`, form()); setPreview(p); setMapping(Object.fromEntries(p.files.map((f) => [f.name, f.mapping || { target: "skip" }]))); setStep(2); }
+    try {
+      const p = await api.post(`/projects/${project.id}/imports/preview`, form()); setPreview(p);
+      const presets = loadPresets(activityId); let used = 0;
+      setMapping(Object.fromEntries(p.files.map((f) => { const pre = presets[signature(f.columns)]; if (pre) used++; return [f.name, pre || f.mapping || { target: "skip" }]; })));
+      if (used) toast(`Applied saved mapping to ${used} file(s)`);
+      setStep(2);
+    }
     catch (e) { toastError(e); } finally { setBusy(false); }
   };
   const go = async () => {
     const fd = form(); fd.append("mapping", JSON.stringify(mapping)); fd.append("existing", existing);
+    if (savePreset) { const presets = loadPresets(activityId); preview.files.forEach((f) => { presets[signature(f.columns)] = mapping[f.name]; }); try { localStorage.setItem("corebase.mapping." + activityId, JSON.stringify(presets)); } catch { /* */ } }
     try { const j = await api.post(`/projects/${project.id}/imports`, fd, { headers: { "Idempotency-Key": crypto.randomUUID() } }); onClose(); await watchJob(j, "Import"); onDone(); }
     catch (e) { toastError(e); }
   };
@@ -143,7 +153,8 @@ function ImportDialog({ project, onClose, onDone }) {
     <div class="small muted">Next you can check how each file and column is matched. Nothing is imported if any row has an error — download the log from Events → Jobs.</div>`
     : html`<${MappingStep} preview=${preview} mapping=${mapping} setMapping=${setMapping} />
       <${Field} label="Existing drill holes"><select value=${existing} onChange=${(e) => setExisting(e.target.value)}>
-        <option value="update">Update them (header values merged, table rows replaced)</option><option value="create_only">Stop the import if a hole already exists</option></select></${Field}>`}
+        <option value="update">Update them (header values merged, table rows replaced)</option><option value="create_only">Stop the import if a hole already exists</option></select></${Field}>
+      <label class="check"><input type="checkbox" checked=${savePreset} onChange=${(e) => setSavePreset(e.target.checked)} />Save mapping as preset (reused for files with the same columns)</label>`}
   </${Modal}>`;
 }
 

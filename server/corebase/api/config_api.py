@@ -6,7 +6,7 @@ from flask import Blueprint, g, jsonify, request
 from ..db import dumps, loads, new_id, now
 from ..errors import ApiError
 from ..security import admin_required
-from ..services import header_def, serialize_activity, serialize_table
+from ..services import emit, header_def, serialize_activity, serialize_table
 
 bp = Blueprint("config", __name__)
 
@@ -526,3 +526,105 @@ def save_validation(rid: str):
 def delete_validation(rid: str):
     g.db.execute("DELETE FROM validation_rules WHERE id = ?", [rid])
     return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------- clone + list CSV
+def _copy_name(table: str, name: str) -> str:
+    base, n = f"Copy of {name}", 1
+    cand = base
+    while g.db.one(f"SELECT id FROM {table} WHERE LOWER(name) = ?", [cand.lower()]):
+        n += 1
+        cand = f"{base} ({n})"
+    return cand
+
+
+@bp.post("/config/<kind>/<oid>/clone")
+@admin_required
+def clone_config(kind: str, oid: str):
+    """Overflow → Clone for lists, tables, headers and activities (configuration only, never data)."""
+    table = {"lists": "lists", "tables": "table_defs", "headers": "headers", "activities": "activities"}.get(kind)
+    if not table:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    src = g.db.one(f"SELECT * FROM {table} WHERE id = ?", [oid])
+    if not src:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    t = now()
+    row = {**src, "id": new_id(), "name": _copy_name(table, src["name"]), "created_at": t, "updated_at": t}
+    if kind == "tables":
+        row["label"] = row["name"]
+        cols = loads(src["columns"], [])
+        for c in cols:
+            c["id"] = new_id()          # new stable ids: the copy is an independent table
+        row["columns"] = dumps(cols)
+    if kind == "headers":
+        fields = loads(src["fields"], [])
+        for f in fields:
+            f["id"] = new_id()
+        row["fields"] = dumps(fields)
+    if kind == "activities":
+        row["next_number"] = 0
+    g.db.insert(table, row)
+    if kind == "lists":
+        for v in g.db.all("SELECT * FROM list_values WHERE list_id = ?", [oid]):
+            g.db.insert("list_values", {**v, "id": new_id(), "list_id": row["id"]})
+    return jsonify(id=row["id"], name=row["name"]), 201
+
+
+@bp.get("/config/lists/<lid>/export")
+@admin_required
+def export_list(lid: str):
+    import csv as _csv
+    import io as _io
+    from flask import Response
+    l = g.db.one("SELECT * FROM lists WHERE id = ?", [lid])
+    if not l:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    buf = _io.StringIO()
+    w = _csv.writer(buf, lineterminator="\r\n")
+    w.writerow(["Value", "Description", "Colour", "Active"])
+    for v in g.db.all("SELECT * FROM list_values WHERE list_id = ? ORDER BY sort", [lid]):
+        w.writerow([v["value"], v["description"] or "", v["colour"] or "", "TRUE" if v["active"] else "FALSE"])
+    return Response("﻿" + buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="List Export - {l["name"]}.csv"'})
+
+
+@bp.post("/config/lists/<lid>/import")
+@admin_required
+def import_list(lid: str):
+    """CSV Value,Description[,Colour,Active]: new values are added, existing values updated (merge)."""
+    from ..jobs import read_csv
+    if not g.db.one("SELECT id FROM lists WHERE id = ?", [lid]):
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    f = request.files.get("file")
+    if not f:
+        raise ApiError(422, "INVALID", "Choose a .csv file.")
+    rows = read_csv(f.read())
+    if not rows:
+        raise ApiError(422, "INVALID", "The file is empty.")
+    head = [h.strip().lower() for h in rows[0]]
+    has_head = "value" in head
+    idx = {k: head.index(k) for k in ("value", "description", "colour", "color", "active") if k in head} if has_head else {"value": 0, "description": 1, "colour": 2}
+    if "color" in idx and "colour" not in idx:
+        idx["colour"] = idx["color"]
+    existing = {v["value"]: v for v in g.db.all("SELECT * FROM list_values WHERE list_id = ?", [lid])}
+    sort = len(existing)
+    added = updated = 0
+    for r in rows[1:] if has_head else rows:
+        get = lambda k: (r[idx[k]].strip() if k in idx and idx[k] < len(r) else "")  # noqa: E731
+        val = get("value")
+        if not val:
+            continue
+        rec = {"description": get("description"), "colour": get("colour")}
+        if "active" in idx:
+            rec["active"] = 0 if get("active").lower() in ("false", "no", "0", "n") else 1
+        if val in existing:
+            g.db.update("list_values", existing[val]["id"], rec)
+            updated += 1
+        else:
+            g.db.insert("list_values", {"id": new_id(), "list_id": lid, "value": val, "active": rec.pop("active", 1), "sort": sort, **rec})
+            existing[val] = {"id": None}
+            sort += 1
+            added += 1
+    g.db.update("lists", lid, {"updated_at": now()})
+    emit(g.db, g.user, "list.imported", f"Imported list values ({added} added, {updated} updated)")
+    return jsonify(added=added, updated=updated, list=list_dict(g.db.one("SELECT * FROM lists WHERE id = ?", [lid])))

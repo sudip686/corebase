@@ -89,3 +89,10 @@ def test_project_schema(api):
     proj, aid = demo(api)
     acts = api.get(f"/api/projects/{proj['id']}/schema").json["activities"]
     assert acts[0]["activity"]["id"] == aid and len(acts[0]["tables"]) == 3
+
+
+def test_unknown_list_value_suggestion(app, api):
+    proj, aid = demo(api)
+    j = run_job(app, api, upload(api, proj["id"], aid, [("l.csv", b"HoleID,From,To,Lithology\r\nZ1,0,1,bas\r\nZ1,1,2,GRNN\r\n")]))
+    log = api.get(f"/api/files/{j['logFileId']}").data.decode("utf-8-sig")
+    assert "(did you mean BAS?)" in log and "(did you mean GRN?)" in log

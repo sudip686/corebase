@@ -239,3 +239,25 @@ def project_schema(pid: str):
     require_project(pid)
     return jsonify(activities=[activity_bundle(g.db, pa["activity_id"]) for pa in
                                g.db.all("SELECT activity_id FROM project_activities WHERE project_id = ?", [pid])])
+
+
+@bp.post("/projects/<pid>/clone")
+@admin_required
+def clone_project(pid: str):
+    """Project Actions → Clone: copies description, location, activities and members (no drill holes)."""
+    p = g.db.one("SELECT * FROM projects WHERE id = ?", [pid])
+    if not p:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    base, n, name = f"Copy of {p['name']}", 1, f"Copy of {p['name']}"
+    while g.db.one("SELECT id FROM projects WHERE LOWER(name) = ?", [name.lower()]):
+        n += 1
+        name = f"{base} ({n})"
+    t = now()
+    new = {**p, "id": new_id(), "name": name, "created_by": g.user["id"], "created_at": t, "updated_at": t}
+    g.db.insert("projects", new)
+    for pa in g.db.all("SELECT * FROM project_activities WHERE project_id = ?", [pid]):
+        g.db.insert("project_activities", {"project_id": new["id"], "activity_id": pa["activity_id"]})
+    for m in g.db.all("SELECT * FROM project_members WHERE project_id = ?", [pid]):
+        g.db.insert("project_members", {**m, "project_id": new["id"]})
+    emit(g.db, g.user, "project.created", f"Cloned project {p['name']} to {name}", project_id=new["id"], target_path=name)
+    return jsonify(project_dict(new, True)), 201

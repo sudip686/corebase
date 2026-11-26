@@ -222,7 +222,28 @@ function TableGrid({ hole, table, editable, onState, state, onContext }) {
       a.download = `${hole.holeNumber} - ${table.name}.csv`; a.click();
     },
   };
-  return html`<div ref=${box} class="ag-theme-quartz gridbox"></div>`;
+  // Paste from Excel/CSV: tab-separated cells starting at the focused cell; extra lines become new rows.
+  const onPaste = (e) => {
+    if (!editable || !grid.current) return;
+    const text = e.clipboardData?.getData("text/plain"); const focus = grid.current.getFocusedCell();
+    if (!text || !focus || (grid.current.getEditingCells?.() || []).length) return;
+    e.preventDefault();
+    const lines = text.replace(/\r/g, "").replace(/\n$/, "").split("\n").map((l) => l.split("\t"));
+    const cols = grid.current.getAllDisplayedColumns().map((c) => c.getColId());
+    const start = cols.indexOf(focus.column.getColId());
+    const nodes = []; grid.current.forEachNodeAfterFilterAndSort((n) => nodes.push(n.data));
+    const writable = new Set(table.columns.filter((c) => !c.formula && !c.read_only).map((c) => c.id));
+    const upserts = lines.map((cells, i) => {
+      const base = nodes[focus.rowIndex + i];
+      const row = base && !base.blank ? { id: base.id, version: versions.current[base.id], from: base.from, to: base.to, values: { ...base.values } }
+        : { id: "tmp" + ++tmpSeq, from: "", to: "", values: {} };
+      cells.forEach((v, k) => { const cid = cols[start + k]; if (cid === "from" || cid === "to") row[cid] = v.trim(); else if (writable.has(cid)) row.values[cid] = v.trim(); });
+      return row;
+    });
+    queue.current = queue.current.then(() => api.post(`/holes/${hole.id}/tables/${table.id}/rows/batch`, { upserts })
+      .then((st) => { st.rows.forEach((r) => { versions.current[r.id] = r.version; }); onState(st); toast(`Pasted ${upserts.length} row(s)`); }, toastError));
+  };
+  return html`<div ref=${box} class="ag-theme-quartz gridbox" onPaste=${onPaste} title="Tip: paste cells copied from Excel"></div>`;
 }
 
 function TableView({ hole, table, editable, reason, panel }) {
