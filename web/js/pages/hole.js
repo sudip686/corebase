@@ -349,7 +349,7 @@ export function HolePage({ holeId, sheet }) {
             title: headerOk ? "" : "Complete the required header fields first" }]}
           trigger=${(t) => html`<button class="btn" disabled=${!canWrite || !active} onClick=${t}><span class=${"status " + hole.status}>${STATUS[hole.status]}</span><${Icon} name="chevd" size="14" /></button>`} />
         <button class="iconbtn" aria-label="Toggle properties" onClick=${() => setPanel(!panel)}><${Icon} name=${panel ? "chevr" : "chevl"} /></button></div>`} />
-    ${table ? html`<${TableView} key=${table.id} hole=${hole} table=${table} editable=${tableEditable} reason=${reason} panel=${panel} />`
+    ${table ? html`<${TableView} key=${table.id} hole=${hole} table=${table} editable=${tableEditable && table.access !== "ro"} reason=${table.access === "ro" ? "Your group has read-only access to this table." : reason} panel=${panel} />`
       : html`<div class="page" style="gap:0"><div style="flex:1;min-width:0">
           ${!headerEditable && reason && !reason.startsWith("Set the Status") && html`<div class="notice" style="margin-bottom:8px">${reason}</div>`}
           ${sheet === "assays" ? html`<${AssaySheet} hole=${hole} />` : sheet === "coordinates" ? html`<${CoordinatesForm} key=${hole.id} hole=${hole} editable=${headerEditable} onSaved=${(c) => ld.setData((h) => ({ ...h, coordinates: c }))} />`

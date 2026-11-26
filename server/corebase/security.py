@@ -43,6 +43,14 @@ def _user_from_token() -> dict | None:
     token = auth[7:] if auth.startswith("Bearer ") else request.args.get("access_token")
     if not token:
         return None
+    if token.startswith("cbt_"):  # personal API token
+        import hashlib
+        t = g.db.one("SELECT * FROM api_tokens WHERE token_hash = ? AND revoked = 0", [hashlib.sha256(token.encode()).hexdigest()])
+        if not t:
+            return None
+        from .db import now
+        g.db.execute("UPDATE api_tokens SET last_used_at = ? WHERE id = ?", [now(), t["id"]])
+        return g.db.one("SELECT * FROM users WHERE id = ? AND active = 1", [t["user_id"]])
     try:
         payload = jwt.decode(token, current_app.config["SECRET_KEY"], algorithms=["HS256"])
     except jwt.PyJWTError:

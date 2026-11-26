@@ -12,9 +12,10 @@ const KINDS = {
   activities: { group: "Activities and Projects", label: "Activities", one: "Activity", api: "/config/activities" },
   projects: { group: "Activities and Projects", label: "Projects", one: "Project", api: "/projects?size=100" },
   grids: { group: "Activities and Projects", label: "Grids", one: "Grid", api: "/grids" },
+  groups: { group: "Activities and Projects", label: "Activity Groups", one: "Group", api: "/config/groups" },
   users: { group: "Account", label: "Users", one: "User", api: "/users" },
 };
-const GROUP_TABS = { Logging: ["lists", "tables", "fields", "headers"], "Activities and Projects": ["activities", "projects", "grids"], Account: ["users"] };
+const GROUP_TABS = { Logging: ["lists", "tables", "fields", "headers"], "Activities and Projects": ["activities", "groups", "projects", "grids"], Account: ["users"] };
 const TYPES = [["text", "Text"], ["numeric", "Numeric"], ["checkbox", "Checkbox"], ["list", "List"], ["date", "Date"], ["file", "File"]];
 const RULES = { interval: "Interval", depth: "Depth", data: "Data" };
 
@@ -26,7 +27,7 @@ function Cards() {
       ${card("Logging", "Configure lists, tables, fields and headers used to log drill holes.", [["Lists", "/configuration/lists"], ["Tables", "/configuration/tables"], ["Fields", "/configuration/fields"], ["Headers", "/configuration/headers"]])}
       ${card("Sampling", "Configure sample lists, dispatch fields and analysis workflows.", [["Sample Lists", "/configuration/sampling?tab=analytes"], ["Lab Services", "/configuration/sampling?tab=services"], ["Reference Material", "/configuration/sampling?tab=crms"], ["Analysis Workflows", "/configuration/sampling?tab=workflows"]])}
       ${card("Validations and Workflows", "Formula rules that check header fields and table rows.", [["Validations", "/configuration/validations"]])}
-      ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups"], ["Projects", "/configuration/projects"], ["Grids", "/configuration/grids"]])}
+      ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups", "/configuration/groups"], ["Projects", "/configuration/projects"], ["Grids", "/configuration/grids"]])}
       ${card("Integrations", "Connect CoreBase to other systems.", [["API (planned)"]])}
       ${card("Account", "Manage users and categories.", [["Users", "/configuration/users"], ["Categories"], ["Tech Previews"]])}
     </div></div>`;
@@ -34,20 +35,24 @@ function Cards() {
 
 function Collection({ kind }) {
   const k = KINDS[kind]; const { data, error, loading, reload } = useLoad(() => api.get(k.api), [kind]);
-  const [q, setQ] = useState(""); const [focus, setFocus] = useState(null); const [del, setDel] = useState(null); const [newUser, setNewUser] = useState(false); const [newGrid, setNewGrid] = useState(false);
+  const [q, setQ] = useState(""); const [focus, setFocus] = useState(null); const [del, setDel] = useState(null); const [newUser, setNewUser] = useState(false); const [newGrid, setNewGrid] = useState(false); const [newGroup, setNewGroup] = useState(false); const [membersOf, setMembersOf] = useState(null);
   const [sort, th] = useSort("name");
   const tabs = GROUP_TABS[k.group].map((t) => ({ label: KINDS[t].label, href: `/configuration/${t}`, active: t === kind }));
   const items = (data?.items || []).filter((x) => !q || (x.name + " " + (x.description || "") + " " + (x.email || "")).toLowerCase().includes(q.toLowerCase()));
   const open = (x) => navigate(`/configuration/${kind}/${x.id}`);
-  const remove = (x) => api.del(kind === "grids" ? `/config/grids/${x.id}` : kind === "projects" ? `/projects/${x.id}?confirm=${encodeURIComponent(x.name)}` : `${k.api}/${x.id}`).then(() => { toast(`Deleted ${x.name}`); reload(); });
+  const remove = (x) => api.del(kind === "groups" ? `/config/groups/${x.id}` : kind === "grids" ? `/config/grids/${x.id}` : kind === "projects" ? `/projects/${x.id}?confirm=${encodeURIComponent(x.name)}` : `${k.api}/${x.id}`).then(() => { toast(`Deleted ${x.name}`); reload(); });
   const f = items.find((x) => x.id === focus);
   const clone = (x) => api.post(kind === "projects" ? `/projects/${x.id}/clone` : `/config/${kind}/${x.id}/clone`).then((r) => { toast(`Cloned to ${r.name}`); reload(); }, toastError);
   return html`<div class="page"><div class="page-body">
     <${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: k.group }]} title=${k.group} tabs=${tabs} />
     <div class="toolbar"><span class="muted small">${items.length} ${k.label}</span><span class="spacer"></span><${Search} value=${q} onInput=${setQ} />
-      ${kind !== "fields" && html`<button class="btn primary" onClick=${() => (kind === "users" ? setNewUser(true) : kind === "grids" ? setNewGrid(true) : navigate(`/configuration/${kind}/new`))}><${Icon} name="plus" />New</button>`}</div>
+      ${kind !== "fields" && html`<button class="btn primary" onClick=${() => (kind === "users" ? setNewUser(true) : kind === "grids" ? setNewGrid(true) : kind === "groups" ? setNewGroup(true) : navigate(`/configuration/${kind}/new`))}><${Icon} name="plus" />New</button>`}</div>
     <div class="card">${loading && !data ? html`<${Loading} />` : error ? html`<${ErrorBox} error=${error} />` : !items.length ? html`<${Empty} title=${`No ${k.label} Matched Your Search.`} />` :
-      kind === "grids" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("code", "Code")}<th>Type</th><th>Definition</th><th class="menu"></th></tr></thead>
+      kind === "groups" ? html`<table class="grid"><thead><tr>${th("name", "Name")}<th>Users</th><th>Tables</th><th class="menu"></th></tr></thead>
+        <tbody>${sortBy(items, sort.key, sort.dir).map((gr) => html`<tr><td>${gr.name}</td><td>${gr.members.map((m) => m.name).join(", ") || html`<span class="muted">—</span>`}</td>
+          <td class="small">${gr.tables.map((t) => `${t.name} (${t.access.toUpperCase()})`).join(", ") || html`<span class="muted">—</span>`}</td>
+          <td class="menu"><${Menu} items=${[{ label: "Users", icon: "user", onClick: () => setMembersOf(gr) }, { label: "Delete", icon: "trash", onClick: () => setDel(gr) }]} /></td></tr>`)}</tbody></table>`
+      : kind === "grids" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("code", "Code")}<th>Type</th><th>Definition</th><th class="menu"></th></tr></thead>
         <tbody>${sortBy(items, sort.key, sort.dir).map((g) => html`<tr><td>${g.name}</td><td>${g.code}</td><td>${g.geographic ? "Geographic (lat/long)" : "Projected"}</td>
           <td class="small muted">${g.proj4}</td><td class="menu"><${Menu} items=${[{ label: "Delete", icon: "trash", onClick: () => setDel(g) }]} /></td></tr>`)}</tbody></table>`
       : kind === "fields" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("type", "Type")}<th>Required</th><th>List</th><th>Bounds</th><th>Used In</th></tr></thead>
@@ -72,6 +77,8 @@ function Collection({ kind }) {
   ${del && html`<${TypedDelete} title=${`Delete ${k.one}`} what=${k.one.toLowerCase()} name=${del.name} onClose=${() => setDel(null)} onConfirm=${() => remove(del)} />`}
   ${newUser && html`<${NewUser} onClose=${() => setNewUser(false)} onDone=${reload} />`}
   ${newGrid && html`<${NewGrid} onClose=${() => setNewGrid(false)} onDone=${reload} />`}
+  ${newGroup && html`<${NewGroup} onClose=${() => setNewGroup(false)} onDone=${reload} />`}
+  ${membersOf && html`<${GroupMembers} group=${membersOf} onClose=${() => setMembersOf(null)} onDone=${reload} />`}
   </div>`;
 }
 
@@ -175,7 +182,8 @@ function TableEditor({ id }) {
       <label class="check"><input type="checkbox" checked=${d.allow_overlaps} onChange=${(x) => e.set({ allow_overlaps: x.target.checked })} />Allow Overlaps</label>
       <label class="check"><input type="checkbox" checked=${d.allow_duplicates} onChange=${(x) => e.set({ allow_duplicates: x.target.checked })} />Allow Duplicates</label>
       <${Field} label="When an overlap is entered"><select value=${d.overlap_policy} onChange=${(x) => e.set({ overlap_policy: x.target.value })}>
-        <option value="error">Save the row and flag it as an error</option><option value="reject">Reject the row</option></select></${Field}>`}
+        <option value="error">Save the row and flag it as an error</option><option value="reject">Reject the row</option></select></${Field}>
+      ${!e.isNew && html`<${TableGroups} tableId=${id} />`}`}
     right=${html`<div class="section-title">Columns</div>${d.rule_type === "interval" && html`<div class="small muted">From, To and Thickness are added automatically.</div>`}
       <${DefsEditor} kind="column" defs=${d.columns} lists=${lists.data?.items || []} onChange=${(c) => e.set({ columns: c })} />`} />`;
 }
@@ -251,6 +259,35 @@ function ProjectEditor({ id }) {
       <${Menu} left items=${avail.map((u) => ({ label: `${u.name} (${u.email})`, onClick: () => setMembers([...d.members, { id: u.id, role: "editor" }]) }))}
         trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Assign Users</button>`} />
       <div class="small muted">Administrators can see every project without being assigned.</div>`} />`;
+}
+
+// ------------------------------------------------------------------ activity groups
+function NewGroup({ onClose, onDone }) {
+  const [name, setName] = useState("");
+  const go = () => api.post("/config/groups", { name }).then(() => { toast("Group created"); onDone(); onClose(); }, toastError);
+  return html`<${Modal} title="New Activity Group" icon="user" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!name.trim()} onClick=${go}>Add</button>`}>
+    <${Field} label="Name" required><input autofocus value=${name} onInput=${(e) => setName(e.target.value)} /></${Field}>
+    <div class="small muted">Assign groups to tables in the table builder. Users outside a table's groups cannot see that table.</div></${Modal}>`;
+}
+
+function GroupMembers({ group, onClose, onDone }) {
+  const users = useLoad(() => api.get("/users"), []); const [sel, setSel] = useState(group.members.map((m) => m.id));
+  const go = () => api.put(`/config/groups/${group.id}/members`, { userIds: sel }).then(() => { toast("Users updated"); onDone(); onClose(); }, toastError);
+  return html`<${Modal} title=${`Users in ${group.name}`} icon="user" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" onClick=${go}>Save</button>`}>
+    ${(users.data?.items || []).map((u) => html`<label class="check"><input type="checkbox" checked=${sel.includes(u.id)} onChange=${(e) => setSel(e.target.checked ? [...sel, u.id] : sel.filter((x) => x !== u.id))} />${u.name}<span class="muted small">${u.email}</span></label>`)}
+  </${Modal}>`;
+}
+
+function TableGroups({ tableId }) {
+  const all = useLoad(() => api.get("/config/groups"), []); const cur = useLoad(() => api.get(`/config/tables/${tableId}/groups`), [tableId]);
+  const items = cur.data?.items || [];
+  const save = (next) => api.put(`/config/tables/${tableId}/groups`, { groups: next.map((x) => ({ groupId: x.id, access: x.access })) }).then((r) => cur.setData(r), toastError);
+  return html`<div class="section-title">Groups</div>
+    ${!items.length && html`<div class="small muted">No groups: everyone with access to the project can use this table.</div>`}
+    ${items.map((x) => html`<div class="row">${x.name}<span class="spacer"></span><select aria-label=${"Access for " + x.name} value=${x.access} onChange=${(e) => save(items.map((y) => (y.id === x.id ? { ...y, access: e.target.value } : e.target.value === "rw" ? { ...y, access: "ro" } : y)))}>
+      <option value="rw">Read-write (RW)</option><option value="ro">Read-only (RO)</option></select><button class="iconbtn" aria-label="Remove group" onClick=${() => save(items.filter((y) => y.id !== x.id))}><${Icon} name="x" /></button></div>`)}
+    <${Menu} left items=${(all.data?.items || []).filter((x) => !items.some((y) => y.id === x.id)).map((x) => ({ label: x.name, onClick: () => save([...items, { id: x.id, access: items.some((y) => y.access === "rw") ? "ro" : "rw" }]) }))}
+      trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Assign Groups</button>`} />`;
 }
 
 // ------------------------------------------------------------------ grids

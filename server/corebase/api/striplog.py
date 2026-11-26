@@ -20,7 +20,8 @@ def _layout(activity_id: str) -> dict:
 @login_required
 def get_striplog(hid: str):
     hole, project = require_hole(hid)
-    b = activity_bundle(g.db, hole["activity_id"])
+    from ..services import visible_bundle
+    b = visible_bundle(g.db, hole["activity_id"], g.user)
     tables = [t for t in b["tables"] if t["rule_type"] in ("interval", "depth")]
     data = {}
     for t in tables:

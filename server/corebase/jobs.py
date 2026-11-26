@@ -410,8 +410,9 @@ def run_export(db: Session, job: dict, cfg: dict) -> None:
     tpl = p.get("template")
     zbuf = io.BytesIO()
     with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as z:
+        from .services import visible_bundle
         for aid, hs in by_activity.items():
-            b = activity_bundle(db, aid)
+            b = visible_bundle(db, aid, user)
             hs = sorted(hs, key=lambda x: x["hole_number"])
             aname = safe_name(b["activity"]["name"])
             specs = (tpl or {}).get("files") or [{"name": f"{aname} - {b['header']['name'] or 'Header'}", "source": "header"}] + \

@@ -12,10 +12,14 @@ from ..services import history, list_values_map, rows_for, table_def, table_stat
 bp = Blueprint("rows", __name__)
 
 
-def _table_for(hole: dict, table_id: str) -> dict:
+def _table_for(hole: dict, table_id: str, level: str = "read") -> dict:
+    from ..services import table_access
     a = g.db.one("SELECT table_ids FROM activities WHERE id = ?", [hole["activity_id"]])
-    if not a or table_id not in loads(a["table_ids"], []):
+    acc = table_access(g.db, g.user, table_id)
+    if not a or table_id not in loads(a["table_ids"], []) or not acc:
         raise ApiError(404, "NOT_FOUND", "Table not found for this hole.")
+    if level == "edit" and acc != "rw":
+        raise ApiError(403, "READ_ONLY", "Your group has read-only access to this table.")
     return table_def(g.db, table_id)
 
 
@@ -65,7 +69,7 @@ def batch(hid: str, tid: str):
     """
     hole, _ = require_hole(hid, "edit")
     _gate(hole)
-    table = _table_for(hole, tid)
+    table = _table_for(hole, tid, "edit")
     d = request.get_json(silent=True) or {}
     existing = {r["id"]: r for r in rows_for(g.db, hid, tid)}
     touched: list[str] = []
@@ -122,7 +126,7 @@ def generate(hid: str, tid: str):
     """Create Rows modal: Start Depth, End Depth, Interval → appended interval rows."""
     hole, _ = require_hole(hid, "edit")
     _gate(hole)
-    table = _table_for(hole, tid)
+    table = _table_for(hole, tid, "edit")
     if table["rule_type"] != "interval":
         raise ApiError(422, "INVALID", "Create Rows is only available for interval tables.")
     d = request.get_json(silent=True) or {}
@@ -149,7 +153,7 @@ def _new_row(hid: str, tid: str, frm, to, vals: dict, t: str) -> str:
 def _interval_op(hid: str, tid: str):
     hole, _ = require_hole(hid, "edit")
     _gate(hole)
-    table = _table_for(hole, tid)
+    table = _table_for(hole, tid, "edit")
     if table["rule_type"] != "interval":
         raise ApiError(422, "INVALID", "This action is only available for interval tables.")
     return hole, table, request.get_json(silent=True) or {}
@@ -208,7 +212,7 @@ def insert(hid: str, tid: str):
     """Insert Row Above/Below: an empty row whose From/To fill the boundary (user completes it)."""
     hole, _ = require_hole(hid, "edit")
     _gate(hole)
-    table = _table_for(hole, tid)
+    table = _table_for(hole, tid, "edit")
     d = request.get_json(silent=True) or {}
     rows = rows_for(g.db, hid, tid)
     idx = next((i for i, r in enumerate(rows) if r["id"] == d.get("rowId")), None)

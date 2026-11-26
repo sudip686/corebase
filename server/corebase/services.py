@@ -64,6 +64,29 @@ def serialize_activity(a: dict) -> dict:
             "created_at": a["created_at"], "updated_at": a["updated_at"]}
 
 
+def table_access(db: Session, user: dict | None, table_id: str) -> str | None:
+    """Activity groups: 'rw', 'ro' or None (hidden). Tables without groups follow the project role."""
+    if not user or user.get("is_admin"):
+        return "rw"
+    groups = db.all("SELECT group_id, access FROM table_groups WHERE table_id = ?", [table_id])
+    if not groups:
+        return "rw"
+    mine = {r["group_id"] for r in db.all("SELECT group_id FROM group_members WHERE user_id = ?", [user["id"]])}
+    acc = [r["access"] for r in groups if r["group_id"] in mine]
+    return "rw" if "rw" in acc else "ro" if acc else None
+
+
+def visible_bundle(db: Session, activity_id: str, user: dict | None) -> dict:
+    """activity_bundle without tables the user may not see; each table gets 'access'."""
+    b = activity_bundle(db, activity_id)
+    tables = []
+    for t in b["tables"]:
+        acc = table_access(db, user, t["id"])
+        if acc:
+            tables.append({**t, "access": acc})
+    return {**b, "tables": tables}
+
+
 def activity_bundle(db: Session, activity_id: str) -> dict:
     """Activity + header def + table defs + list options needed to render a hole."""
     a = db.one("SELECT * FROM activities WHERE id = ?", [activity_id])

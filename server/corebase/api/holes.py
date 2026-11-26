@@ -174,7 +174,8 @@ def new_hole(pid: str):
 @login_required
 def get_hole(hid: str):
     hole, project = require_hole(hid)
-    bundle = activity_bundle(g.db, hole["activity_id"])
+    from ..services import visible_bundle
+    bundle = visible_bundle(g.db, hole["activity_id"], g.user)
     out = serialize_hole(g.db, hole, header=bundle["header"])
     from .coordinates import check_coords, coords_of
     co = coords_of(g.db, hid)
