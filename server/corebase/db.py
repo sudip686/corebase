@@ -125,6 +125,10 @@ CREATE TABLE IF NOT EXISTS validation_rules (
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS project_pins (
   user_id TEXT NOT NULL, project_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, project_id));
+CREATE TABLE IF NOT EXISTS reports (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, project_id TEXT NOT NULL, activity_id TEXT NOT NULL,
+  source TEXT NOT NULL, columns TEXT NOT NULL DEFAULT '[]', filter TEXT, group_by TEXT, aggregates TEXT NOT NULL DEFAULT '[]',
+  created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY, author_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT,
   project_id TEXT, hole_id TEXT, visibility TEXT NOT NULL DEFAULT 'everyone',

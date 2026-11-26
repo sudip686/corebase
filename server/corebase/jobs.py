@@ -476,4 +476,39 @@ def _export_file(db: Session, b: dict, holes: list, spec: dict, date_format: str
     return out
 
 
-HANDLERS = {"import": run_import, "export": run_export}
+def run_report_job(db: Session, job: dict, cfg: dict) -> None:
+    from flask import g
+    from .api.reports import run_report
+    p = loads(job["params"], {})
+    g.db, g.user = db, db.one("SELECT * FROM users WHERE id = ?", [job["created_by"]])
+    r = db.one("SELECT * FROM reports WHERE id = ?", [p["reportId"]])
+    if not r:
+        raise JobError("The report no longer exists.")
+    res = run_report(r)
+    rows = [res["columns"]] + [["" if v is None else (("TRUE" if v else "FALSE") if isinstance(v, bool) else v) for v in line] for line in res["rows"]]
+    if p.get("format") == "xlsx":
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Report"[:31]
+        for line in rows:
+            out = []
+            for v in line:
+                try:
+                    out.append(float(v) if isinstance(v, str) and v.strip() and v.replace(".", "", 1).lstrip("-").isdigit() else v)
+                except ValueError:
+                    out.append(v)
+            ws.append(out)
+        buf = io.BytesIO()
+        wb.save(buf)
+        data, ext, mime = buf.getvalue(), "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    else:
+        data, ext, mime = write_csv(rows), "csv", "text/csv"
+    fid = store_file(db, f"{safe_name(job['name'])}.{ext}", data, mime, job["created_by"])
+    expires = (datetime.now(timezone.utc) + timedelta(days=cfg.get("EXPORT_TTL_DAYS", 3))).isoformat(timespec="seconds")
+    db.update("jobs", job["id"], {"status": "succeeded", "progress": 100, "finished_at": now(), "output_file_id": fid,
+                                  "expires_at": expires, "error_summary": f"{res['total']} rows."})
+    emit(db, g.user, "report", f"Report finished ({job['name']})", project_id=job["project_id"], job_id=job["id"])
+
+
+HANDLERS = {"import": run_import, "export": run_export, "report": run_report_job}

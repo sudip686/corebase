@@ -17,14 +17,14 @@ CoreBase is a web app for logging drill holes: configurable headers and interval
 | Survey & striplog | Downhole Survey depth table (Dip, Azimuth, Method; duplicate-depth rule), minimum-curvature trace API, Striplog page: per-activity columns (Show values / Show colours), legend, depth ruler, scale, export as PDF (page size, orientation) or PNG |
 | Sampling | Site Settings → Sampling: analytes & units (detection limits), lab services, reference material (standards with certified value ± SD, blanks), analysis workflows. Samples table with Sample Type / CRM Code / Parent Sample; sample numbers unique per project |
 | Sample Dispatch | Project tab: create a draft from undispatched samples, Dispatch, submittal CSV, import lab certificate CSV (versioned; `<x` = x/2, IS/NSS = no value; unknown sample IDs reported), automatic QAQC status (standards ±2/±3 SD, blanks ≤5×/10× LDL, field duplicates ≤20/30 % RD), change status with reason, Release (failed results held) → Assay Results sheet on the hole |
-| Reporting | QAQC charts: Z-Score, Standard Control, Duplicate Scatterplot, Blank Control (filter by project, analyte, CRM) |
+| Reporting | QAQC charts: Z-Score, Standard Control, Duplicate Scatterplot, Blank Control (filter by project, analyte, CRM). Custom Reports: header or table data, formula filter, columns or group-by with count/sum/avg/min/max/thickness-weighted average, preview, CSV/Excel job, print to PDF |
 | Events | Events list, Jobs list with download/log, Posts with replies, Visible By, Link to Object, edit own post (no delete except administrators) |
 | Formulas | Formula language (and/or/not, comparisons, + - * /, ifThen, isEmpty, inList, round, dateDiff, prevRow/nextRow, headerValue…; sandboxed, no eval). Calculated header fields and table columns (read-only, recomputed on read and export). Validations page: rules per table or header with Block / Error / Warning, message, field to flag, live syntax check, Inputs and Functions panels |
 | Site Settings | Clone lists, tables, headers, activities and projects; list CSV import (merge) and export; Fields library (every field/column and where it's used), Lists (values, colours, active), Tables (type, gaps/overlaps/duplicates, overlap policy, columns), Headers (fields), Activities (header + tables, prefix), Projects (activities, members editor/read-only), Users (admin, reviewer, active, reset password) |
 | Export Templates | Named per-project templates: choose files (header/tables), columns and order, quoting, date format (YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY), include files, shared/private; pick one in Export Options |
 | Jobs | Import has a mapping step (file → header/table/skip, HoleID/From/To columns, column → field), duplicate-hole check, update-or-stop policy, saved mapping presets, 'did you mean' for unknown list values, and is all-or-nothing with a downloadable error log; export ZIP (one CSV per header/table, CRLF, quoting option, date format), links expire after 3 days |
 
-Not yet built: dispatch headers/fields, custom reports.
+Not yet built: dispatch headers/fields, activity groups (table permissions), categories library, points (non-drill-hole) activities, mobile/offline.
 
 ## Deploy to Render (about 5 minutes)
 

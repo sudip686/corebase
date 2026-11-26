@@ -101,6 +101,7 @@ await call("POST", `/projects/${proj.id}/exports`, { holeIds: [hole.id] });
 const lists = (await call("GET", "/config/lists")).items; const tables = (await call("GET", "/config/tables")).items;
 const headers = (await call("GET", "/config/headers")).items; const acts = (await call("GET", "/config/activities")).items;
 const users = (await call("GET", "/users")).items;
+const report = await call("POST", "/reports", { name: "Smoke report", projectId: proj.id, activityId: aid, source: lith.id, groupBy: lc.Lithology, aggregates: [{ key: "thickness", fn: "sum" }] });
 
 // ---------------------------------------------------------------- render the app
 await import(pathToFileURL(path.join(tmp, "app.js")).href);
@@ -156,7 +157,9 @@ await check("/data/export-templates", ["Export Templates", "Smoke template"]);
 await check("/data/export-templates", ["New Export Template", "Project"], ["New"]);
 await check(`/data/export-templates/${tpl.id}`, ["Name Your Export Template", "Configure Your Export Template", "Make shared template", "CSV quoting", "Select Tables"]);
 await check("/reporting", ["QAQC Charts", "Z-Score", "Blank Control"]);
-await check("/reporting?tab=custom", ["Custom Reports"]);
+await check("/reporting?tab=custom", ["Custom Reports", "Smoke report"]);
+await check(`/reporting/reports/${report.id}`, ["Group by", "Aggregates", "Preview", "BAS", "sum(Thickness)"]);
+await check("/reporting/reports/new", ["Filter (formula, optional)", "Columns"]);
 for (const c of ["z-score", "standard-control", "duplicate-scatterplot", "blank-control"]) await check(`/reporting/qaqc/${c}`, ["point(s)"]);
 await check("/account", ["Change Password"]);
 await check("/configuration", ["Site Settings", "Logging", "Sampling", "Activities and Projects", "Account"]);

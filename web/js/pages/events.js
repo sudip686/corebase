@@ -26,7 +26,7 @@ function JobsTab() {
   return html`<div class="toolbar"><${Pager} page=${page} size=${size} total=${data.total} onPage=${setPage} onSize=${(s) => { setSize(s); setPage(1); }} />
       <button class="iconbtn" title="Refresh" onClick=${reload}><${Icon} name="rows" /></button><span class="spacer"></span><${Search} value=${q} onInput=${setQ} /></div>
     <div class="card">${!items.length ? html`<${Empty} title="No Jobs Yet." text="Imports and exports appear here." />` : html`<table class="grid"><thead><tr><th>Job</th><th>Type</th><th>Progress</th><th>Status</th><th>Created On</th><th class="menu"></th></tr></thead>
-      <tbody>${items.map((j) => html`<tr><td>${j.name}<div class="small muted">${j.summary}</div></td><td>${j.type === "import" ? "Import" : "Export"}</td>
+      <tbody>${items.map((j) => html`<tr><td>${j.name}<div class="small muted">${j.summary}</div></td><td>${{ import: "Import", export: "Export", report: "Report" }[j.type] || j.type}</td>
         <td><span class="progress"><i style=${`width:${j.progress}%`} /></span></td>
         <td><span class=${"status " + j.status} title=${tip(j)}>${JOBSTATUS[j.status]}</span></td><td>${fmtDateTime(j.createdOn)}</td>
         <td class="menu"><${Menu} items=${[{ label: "Download", icon: "download", disabled: !j.outputFileId || j.status !== "succeeded", onClick: () => (location.href = fileUrl(j.outputFileId)) },
