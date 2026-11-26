@@ -3,7 +3,7 @@ import { html, useState, useEffect, useRef, api, useLoad, Loading, ErrorBox, Ico
   TypedDelete, Empty, fmtDate, fmtDateTime, navigate, toast, toastError, STATUS, STATE, fileUrl, useSort, sortBy } from "../lib.js";
 
 export async function watchJob(job, label) {
-  toast(`${label} started. Track it in Events → Jobs.`);
+  toast("Your job has been successfully submitted. Please visit the Jobs page.");
   for (let i = 0; i < 120; i++) {
     await new Promise((r) => setTimeout(r, 1500));
     const j = await api.get(`/jobs/${job.id}`);
@@ -31,19 +31,38 @@ export function ExportOptions({ count, onClose, onExport }) {
 }
 
 export function ChangeState({ holes, onClose, onDone }) {
-  const [state, setState] = useState(holes.length === 1 && holes[0].state !== "active" ? "active" : "locked");
-  const go = () => api.post("/holes/state", { holeIds: holes.map((h) => h.id), state }).then(() => { toast(`Changed state to ${STATE[state]}`); onDone(); onClose(); }, toastError);
-  return html`<${Modal} title="Change State" icon="state" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" onClick=${go}>Change State</button>`}>
-    <div>${holes.length === 1 ? html`Change the state of <b>${holes[0].holeNumber}</b>.` : `Change the state of ${holes.length} drill holes.`}</div>
-    <${Field} label="State"><select value=${state} onChange=${(e) => setState(e.target.value)}>${Object.entries(STATE).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></${Field}>
-    <div class="small muted">Locked holes are read-only. Archived holes are hidden from the default list.</div>
+  const cur = holes.length === 1 ? holes[0].state : null;
+  const options = Object.keys(STATE).filter((k) => k !== cur);
+  const [state, setState] = useState(options[0]);
+  const go = () => api.post("/holes/state", { holeIds: holes.map((h) => h.id), state }).then(() => { toast(`State changed to ${STATE[state]}`); onDone(); onClose(); }, toastError);
+  return html`<${Modal} title="Change State" icon="state" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" onClick=${go}>Change</button>`}>
+    <div>${holes.length === 1 ? html`<b>${holes[0].holeNumber}</b> is set to ${cur.toUpperCase()}` : `${holes.length} drill holes selected`}</div>
+    <${Field} label="New State"><select value=${state} onChange=${(e) => setState(e.target.value)}>${options.map((k) => html`<option value=${k}>${k.toUpperCase()}</option>`)}</select></${Field}>
   </${Modal}>`;
+}
+
+export function CloneHole({ hole, tables, onClose, onDone }) {
+  const [sel, setSel] = useState(tables.map((t) => t.id)); const [files, setFiles] = useState(true); const [busy, setBusy] = useState(false);
+  const go = async () => { setBusy(true); try { const h = await api.post(`/holes/${hole.id}/clone`, { tableIds: sel, cloneFiles: files }); toast(`Cloned to ${h.holeNumber}`); onClose(); onDone(h); } catch (e) { toastError(e); setBusy(false); } };
+  return html`<${Modal} title="Clone" icon="copy" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${busy} onClick=${go}>Clone</button>`}>
+    <div>Select the tables you'd like to include from <b>${hole.holeNumber}</b> in the cloned drill hole</div>
+    <${Field} label=${"Select Tables" + (sel.length > 1 ? " (Multiple)" : "")}>${tables.map((t) => html`<label class="check"><input type="checkbox" checked=${sel.includes(t.id)}
+      onChange=${(e) => setSel(e.target.checked ? [...sel, t.id] : sel.filter((x) => x !== t.id))} />${t.name}</label>`)}${!tables.length && html`<span class="muted small">No tables in this activity.</span>`}</${Field}>
+    <label class="check"><input type="checkbox" checked=${files} onChange=${(e) => setFiles(e.target.checked)} />Clone files</label>
+  </${Modal}>`;
+}
+
+/** Loads the activity's tables, then shows the Clone modal. */
+export function CloneLoader({ hole, onClose, onDone }) {
+  const ld = useLoad(() => api.get(`/holes/${hole.id}`), [hole.id]);
+  if (!ld.data) return null;
+  return html`<${CloneHole} hole=${hole} tables=${ld.data.bundle.tables} onClose=${onClose} onDone=${onDone} />`;
 }
 
 export function RenameHole({ hole, onClose, onDone }) {
   const [v, setV] = useState(hole.holeNumber);
   const go = () => api.post(`/holes/${hole.id}/rename`, { holeNumber: v }).then((h) => { toast("Name updated"); onDone(h); onClose(); }, toastError);
-  return html`<${Modal} title="Edit Name" icon="edit" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!v.trim() || v === hole.holeNumber} onClick=${go}>Save</button>`}>
+  return html`<${Modal} title="Edit Name" icon="edit" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!v.trim() || v === hole.holeNumber} onClick=${go}>Edit</button>`}>
     <${Field} label="Hole Number" required><input autofocus value=${v} onInput=${(e) => setV(e.target.value)} /></${Field}></${Modal}>`;
 }
 
@@ -127,7 +146,7 @@ export function DrillHolesPage({ projectId, user }) {
     { label: "Edit Name", icon: "edit", disabled: !canEdit || h.state !== "active", onClick: () => setModal({ type: "rename", hole: h }) },
     { label: "Change State", icon: "state", disabled: !canEdit, onClick: () => setModal({ type: "state", holes: [h] }) },
     { label: "Export", icon: "download", onClick: () => setModal({ type: "export", holes: [h] }) },
-    { label: "Clone", icon: "copy", disabled: true, title: "Planned for M2", onClick: () => {} },
+    { label: "Clone", icon: "copy", disabled: !canEdit, onClick: () => setModal({ type: "clone", hole: h }) },
     { label: "Delete", icon: "trash", disabled: !canEdit || h.state === "locked", onClick: () => setModal({ type: "delete", hole: h }) }];
   return html`<div class="page"><div class="page-body">
     <${PageHead} crumbs=${[{ label: "Projects", href: "/projects" }, { label: project.name, href: `/projects/${projectId}/drillhole` }, { label: "Drill Holes" }]}
@@ -142,7 +161,7 @@ export function DrillHolesPage({ projectId, user }) {
       <button class="btn" disabled=${sel.length !== 1 || !canEdit} onClick=${() => setModal({ type: "rename", hole: selected[0] })}><${Icon} name="edit" />Edit Name</button>
       <button class="btn" disabled=${!canEdit} onClick=${() => setModal({ type: "state", holes: selected })}><${Icon} name="state" />Change State</button>
       <button class="btn" onClick=${() => setModal({ type: "export", holes: selected })}><${Icon} name="download" />Export</button>
-      <button class="btn" disabled title="Planned for M2"><${Icon} name="copy" />Clone</button>
+      <button class="btn" disabled=${sel.length !== 1 || !canEdit} onClick=${() => setModal({ type: "clone", hole: selected[0] })}><${Icon} name="copy" />Clone</button>
       <button class="btn" disabled=${sel.length !== 1 || !canEdit} onClick=${() => setModal({ type: "delete", hole: selected[0] })}><${Icon} name="trash" />Delete</button></div>`}
     <div class="card">${holes.error ? html`<${ErrorBox} error=${holes.error} />` : !items.length && !holes.loading ?
       (qd || filters.activityId ? html`<${Empty} title="No Drill Holes Matched Your Search." text="There are no results for the search." />`
@@ -162,6 +181,7 @@ export function DrillHolesPage({ projectId, user }) {
   ${modal?.type === "new" && html`<${CreateHole} project=${project} onClose=${() => setModal(null)} />`}
   ${modal?.type === "import" && html`<${ImportDialog} project=${project} onClose=${() => setModal(null)} onDone=${reload} />`}
   ${modal?.type === "state" && html`<${ChangeState} holes=${modal.holes} onClose=${() => setModal(null)} onDone=${reload} />`}
+  ${modal?.type === "clone" && html`<${CloneLoader} hole=${modal.hole} onClose=${() => setModal(null)} onDone=${(h) => navigate(`/holes/${h.id}`)} />`}
   ${modal?.type === "rename" && html`<${RenameHole} hole=${modal.hole} onClose=${() => setModal(null)} onDone=${reload} />`}
   ${modal?.type === "export" && html`<${ExportOptions} count=${modal.holes.length} onClose=${() => setModal(null)} onExport=${(o) => exportHoles(projectId, modal.holes.map((h) => h.id), o)} />`}
   ${modal?.type === "delete" && html`<${TypedDelete} title="Delete Drill Hole" what="drill hole" name=${modal.hole.holeNumber} onClose=${() => setModal(null)}

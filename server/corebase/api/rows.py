@@ -133,3 +133,116 @@ def generate(hid: str, tid: str):
                                    "depth_to": to, "vals": "{}", "version": 1, "created_by": g.user["id"],
                                    "created_at": t, "updated_by": g.user["id"], "updated_at": t})
     return jsonify(table_state(g.db, hid, table))
+
+
+def _new_row(hid: str, tid: str, frm, to, vals: dict, t: str) -> str:
+    rid = new_id()
+    g.db.insert("table_rows", {"id": rid, "hole_id": hid, "table_id": tid, "depth_from": frm, "depth_to": to,
+                               "vals": dumps(vals), "version": 1, "created_by": g.user["id"], "created_at": t,
+                               "updated_by": g.user["id"], "updated_at": t})
+    return rid
+
+
+def _interval_op(hid: str, tid: str):
+    hole, _ = require_hole(hid, "edit")
+    _gate(hole)
+    table = _table_for(hole, tid)
+    if table["rule_type"] != "interval":
+        raise ApiError(422, "INVALID", "This action is only available for interval tables.")
+    return hole, table, request.get_json(silent=True) or {}
+
+
+@bp.post("/holes/<hid>/tables/<tid>/rows/merge")
+@login_required
+def merge(hid: str, tid: str):
+    """Merge Intervals: rows become one interval min(From)–max(To) keeping the chosen row's data."""
+    hole, table, d = _interval_op(hid, tid)
+    ids = d.get("rowIds") or []
+    rows = [r for r in rows_for(g.db, hid, tid) if r["id"] in ids]
+    if len(rows) < 2 or len(rows) != len(set(ids)):
+        raise ApiError(422, "INVALID", "Select at least two rows to merge.")
+    keep = next((r for r in rows if r["id"] == d.get("keepRowId")), None)
+    if not keep:
+        raise ApiError(422, "INVALID", "Select the interval to keep.")
+    try:
+        lo = min(V.to_decimal(r["depth_from"]) for r in rows)
+        hi = max(V.to_decimal(r["depth_to"]) for r in rows)
+    except (ValueError, TypeError):
+        raise ApiError(422, "INVALID", "All selected rows need valid From and To depths.") from None
+    for r in rows:
+        history(g.db, g.user, "row", r["id"], r, None if r["id"] != keep["id"] else {"merged": ids})
+        if r["id"] != keep["id"]:
+            g.db.execute("DELETE FROM table_rows WHERE id = ?", [r["id"]])
+    g.db.update("table_rows", keep["id"], {"depth_from": V.fmt(lo), "depth_to": V.fmt(hi), "version": keep["version"] + 1,
+                                           "updated_by": g.user["id"], "updated_at": now()})
+    return jsonify(table_state(g.db, hid, table))
+
+
+@bp.post("/holes/<hid>/tables/<tid>/rows/split")
+@login_required
+def split(hid: str, tid: str):
+    """Split Interval at a depth strictly inside the row; both parts keep the row's data."""
+    hole, table, d = _interval_op(hid, tid)
+    row = next((r for r in rows_for(g.db, hid, tid) if r["id"] == d.get("rowId")), None)
+    if not row:
+        raise ApiError(404, "NOT_FOUND", "Row not found.")
+    try:
+        at, f, to = V.to_decimal(d.get("depth")), V.to_decimal(row["depth_from"]), V.to_decimal(row["depth_to"])
+    except (ValueError, TypeError):
+        raise ApiError(422, "INVALID", "Enter a split depth between From and To.") from None
+    if not f < at < to:
+        raise ApiError(422, "INVALID", f"Split depth must be between {V.fmt(f)} and {V.fmt(to)}.")
+    t = now()
+    g.db.update("table_rows", row["id"], {"depth_to": V.fmt(at), "version": row["version"] + 1,
+                                          "updated_by": g.user["id"], "updated_at": t})
+    _new_row(hid, tid, V.fmt(at), V.fmt(to), loads(row["vals"], {}), t)
+    return jsonify(table_state(g.db, hid, table))
+
+
+@bp.post("/holes/<hid>/tables/<tid>/rows/insert")
+@login_required
+def insert(hid: str, tid: str):
+    """Insert Row Above/Below: an empty row whose From/To fill the boundary (user completes it)."""
+    hole, _ = require_hole(hid, "edit")
+    _gate(hole)
+    table = _table_for(hole, tid)
+    d = request.get_json(silent=True) or {}
+    rows = rows_for(g.db, hid, tid)
+    idx = next((i for i, r in enumerate(rows) if r["id"] == d.get("rowId")), None)
+    if idx is None:
+        raise ApiError(404, "NOT_FOUND", "Row not found.")
+    r = rows[idx]
+    frm = to = None
+    if table["rule_type"] == "interval":
+        if d.get("position") == "above":
+            to = r["depth_from"]
+            frm = rows[idx - 1]["depth_to"] if idx > 0 else None
+        else:
+            frm = r["depth_to"]
+            to = rows[idx + 1]["depth_from"] if idx + 1 < len(rows) else None
+    elif table["rule_type"] == "depth":
+        frm = r["depth_from"]
+    _new_row(hid, tid, frm, to, {}, now())
+    return jsonify(table_state(g.db, hid, table))
+
+
+@bp.post("/holes/<hid>/tables/<tid>/rows/copy")
+@login_required
+def copy_rows(hid: str, tid: str):
+    """Copy Rows: copy interval boundaries from another interval table of this hole into this table."""
+    hole, table, d = _interval_op(hid, tid)
+    src = d.get("sourceTableId")
+    if src == tid:
+        raise ApiError(422, "INVALID", "Choose a different table.")
+    _table_for(hole, src)
+    t = now()
+    have = {(r["depth_from"], r["depth_to"]) for r in rows_for(g.db, hid, tid)}
+    n = 0
+    for r in rows_for(g.db, hid, src):
+        if r["depth_from"] is None or r["depth_to"] is None or (r["depth_from"], r["depth_to"]) in have:
+            continue
+        _new_row(hid, tid, r["depth_from"], r["depth_to"], {}, t)
+        n += 1
+    out = table_state(g.db, hid, table)
+    out["copied"] = n
+    return jsonify(out)

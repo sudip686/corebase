@@ -71,7 +71,7 @@ def test_hole_lifecycle_and_rows(api):
     assert api.delete(f"/api/holes/{hole['id']}?confirm=MX-000").status_code == 200
 
     ev = [e["description"] for e in api.get(f"/api/events?projectId={proj['id']}").json["items"]]
-    assert "Created MX-000" in ev and "Deleted MX-000" in ev
+    assert "Created drill hole MX-000" in ev and "Deleted drill hole MX-000" in ev
 
 
 def test_reject_policy_blocks_overlap(api):

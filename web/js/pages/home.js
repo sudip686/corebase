@@ -1,4 +1,5 @@
 // SCR-01 Home: Recent Projects, Recent Events timeline, Recent Posts.
+import { PostComposer, PostList } from "./posts.js";
 import { html, useState, api, useLoad, Loading, ErrorBox, Icon, fmtDate, fmtTime, navigate, toast } from "../lib.js";
 
 export function EventTimeline({ events }) {
@@ -11,13 +12,13 @@ export function EventTimeline({ events }) {
         ${e.jobId ? html`<span>|</span><a href="#/events?tab=jobs"><${Icon} name="file" size="12" /> View Jobs</a>`
           : e.holeId ? html`<span>|</span><a href=${"#/holes/" + e.holeId}>${e.targetPath}</a>`
           : e.targetPath ? html`<span>|</span><span>${e.targetPath}</span>` : ""}
-        <span class="spacer"></span><a onClick=${() => toast("Replies are part of Posts (planned M2).")}>Reply</a></div></div>
+        <span class="spacer"></span><a href="#/events?tab=posts">Reply</a></div></div>
   </div>`)}</div>`;
 }
 
 export function HomePage() {
   const { data, error, loading } = useLoad(() => api.get("/home"), []);
-  const [post, setPost] = useState("");
+  const posts = useLoad(() => api.get("/posts?size=10"), []);
   if (loading) return html`<${Loading} />`;
   if (error) return html`<div class="page-body"><${ErrorBox} error=${error} /></div>`;
   return html`<div class="page-body"><div class="home">
@@ -32,8 +33,8 @@ export function HomePage() {
     </div>
     <div class="card"><div class="card-title">Recent Posts<a href="#/events?tab=posts">All Posts</a></div>
       <div class="card-body" style="display:flex;flex-direction:column;gap:8px">
-        <textarea rows="3" placeholder="Post a Comment" value=${post} onInput=${(e) => setPost(e.target.value)} />
-        <button class="btn primary full" disabled=${!post.trim()} onClick=${() => { setPost(""); toast("Posts are coming in M2 — your comment was not saved."); }}><${Icon} name="plus" />New</button>
+        <${PostComposer} onPosted=${posts.reload} />
+        <${PostList} items=${(posts.data?.items || []).slice(0, 5)} onChange=${posts.reload} />
         <div class="small muted" style="text-align:center">See <a href="#/events?tab=posts">All Posts</a> for more posts</div></div></div>
   </div></div>`;
 }

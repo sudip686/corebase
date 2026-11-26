@@ -1,7 +1,7 @@
 // SCR-05 Hole header + SCR-07 interval/depth/data table grid (AG Grid Community).
 import { html, useState, useEffect, useRef, useCallback, api, useLoad, Loading, ErrorBox, Icon, PageHead, Panel, Section, Menu, Modal, Field,
   TypedDelete, navigate, toast, toastError, STATUS, STATE, fileUrl } from "../lib.js";
-import { ChangeState, RenameHole, ExportOptions, exportHoles, HoleProperties } from "./drillholes.js";
+import { ChangeState, RenameHole, ExportOptions, exportHoles, HoleProperties, CloneHole } from "./drillholes.js";
 
 const issueFor = (issues, fid) => (issues || []).filter((i) => i.field === fid);
 
@@ -83,13 +83,38 @@ function CreateRows({ table, hole, onClose, onDone }) {
 
 function JumpToDepth({ onClose, onJump }) {
   const [d, setD] = useState("");
-  return html`<${Modal} title="Jump to Depth" icon="jump" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${d === ""} onClick=${() => { onJump(+d); onClose(); }}>Jump</button>`}>
+  return html`<${Modal} title="Jump to Depth" icon="jump" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${d === ""} onClick=${() => { onJump(+d); onClose(); }}>Jump to Depth</button>`}>
     <${Field} label="Depth"><input autofocus inputmode="decimal" value=${d} onInput=${(e) => setD(e.target.value)} /></${Field}></${Modal}>`;
+}
+
+function MergeModal({ rows, onClose, onMerge }) {
+  const [keep, setKeep] = useState(rows[0].id);
+  return html`<${Modal} title="Merge Intervals" icon="rows" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" onClick=${() => { onMerge(keep); onClose(); }}>Merge Intervals</button>`}>
+    <div>Select the interval that the final merged row will keep the data for. All other interval data will be removed.</div>
+    <${Field} label="Select Interval"><select value=${keep} onChange=${(e) => setKeep(e.target.value)}>${rows.map((r) => html`<option value=${r.id}>${r.from} - ${r.to}</option>`)}</select></${Field}>
+  </${Modal}>`;
+}
+
+function SplitModal({ row, onClose, onSplit }) {
+  const [d, setD] = useState("");
+  const ok = d !== "" && +d > +row.from && +d < +row.to;
+  return html`<${Modal} title="Split Interval" icon="rows" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!ok} onClick=${() => { onSplit(d); onClose(); }}>Split Interval</button>`}>
+    <${Field} label="Enter Split Depth" error=${d !== "" && !ok ? `Enter a depth between ${row.from} and ${row.to}` : ""}><input autofocus inputmode="decimal" value=${d} onInput=${(e) => setD(e.target.value)} /></${Field}>
+  </${Modal}>`;
+}
+
+function CopyRowsModal({ tables, onClose, onCopy }) {
+  const [src, setSrc] = useState(tables[0]?.id || "");
+  return html`<${Modal} title="Copy Rows" icon="copy" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!src} onClick=${() => { onCopy(src); onClose(); }}>Copy Rows</button>`}>
+    ${tables.length ? html`<${Field} label="Table"><select value=${src} onChange=${(e) => setSrc(e.target.value)}>${tables.map((t) => html`<option value=${t.id}>${t.name}</option>`)}</select></${Field}>
+      <div class="small muted">Copies the From/To intervals of that table into this table. Existing identical intervals are skipped.</div>`
+      : html`<div class="muted">There are no other interval tables in this drill hole.</div>`}
+  </${Modal}>`;
 }
 
 function toCsv(rows) { return rows.map((r) => r.map((v) => (/[",\r\n]/.test(v ?? "") ? `"${String(v).replace(/"/g, '""')}"` : v ?? "")).join(",")).join("\r\n"); }
 
-function TableGrid({ hole, table, editable, onState, state }) {
+function TableGrid({ hole, table, editable, onState, state, onContext }) {
   const box = useRef(); const grid = useRef(); const latest = useRef(state); const onlyErrors = useRef(false);
   latest.current = state;
   const interval = table.rule_type === "interval", depth = table.rule_type === "depth";
@@ -161,6 +186,12 @@ function TableGrid({ hole, table, editable, onState, state }) {
       rowClassRules: { "blank-row": (p) => !!p.data.blank },
       isExternalFilterPresent: () => onlyErrors.current, doesExternalFilterPass: (n) => (n.data.issues || []).length > 0,
       onCellValueChanged: (p) => { if (p.oldValue === p.newValue) return; save(p.data, blankGen.current); },
+      preventDefaultOnContextMenu: true,
+      onCellContextMenu: (p) => {
+        if (!editable || p.data.blank) return;
+        if (!p.node.isSelected()) { grid.current.deselectAll(); p.node.setSelected(true); }
+        onContext({ x: p.event.clientX, y: p.event.clientY, rows: grid.current.getSelectedRows().filter((r) => !r.blank) });
+      },
       onSelectionChanged: () => onState({ ...latest.current, _sel: grid.current.getSelectedRows().map((r) => r.id) }, true),
     });
     return () => grid.current?.destroy();
@@ -195,11 +226,23 @@ function TableGrid({ hole, table, editable, onState, state }) {
 function TableView({ hole, table, editable, reason, panel }) {
   const st = useLoad(() => api.get(`/holes/${hole.id}/tables/${table.id}`), [hole.id, table.id]);
   const [modal, setModal] = useState(null); const [errorsOnly, setErrorsOnly] = useState(false);
-  const [sel, setSel] = useState([]);
+  const [sel, setSel] = useState([]); const [ctx, setCtx] = useState(null);
+  useEffect(() => { if (!ctx) return; const f = () => setCtx(null); setTimeout(() => document.addEventListener("click", f), 0); return () => document.removeEventListener("click", f); }, [ctx]);
   if (st.loading && !st.data) return html`<${Loading} />`;
   if (st.error) return html`<${ErrorBox} error=${st.error} />`;
   const onState = (s, selOnly) => { if (selOnly) { setSel(s._sel || []); return; } const { _sel, ...rest } = s; st.setData(rest); };
   const del = () => api.post(`/holes/${hole.id}/tables/${table.id}/rows/batch`, { deletes: sel }).then((s) => { st.setData(s); setSel([]); toast(`Deleted ${sel.length} row(s)`); }, toastError);
+  const base = `/holes/${hole.id}/tables/${table.id}/rows`;
+  const run = (path, body, msg) => api.post(base + path, body).then((s) => { st.setData(s); setSel([]); if (msg) toast(typeof msg === "function" ? msg(s) : msg); }, toastError);
+  const isInterval = table.rule_type === "interval";
+  const others = hole.bundle.tables.filter((t) => t.id !== table.id && t.rule_type === "interval");
+  const ctxItems = ctx && [
+    { label: "Delete Selected Row(s)", icon: "trash", onClick: () => run("/batch", { deletes: ctx.rows.map((r) => r.id) }) },
+    isInterval && { label: "Merge", icon: "rows", disabled: ctx.rows.length < 2, onClick: () => setModal({ type: "merge", rows: ctx.rows }) },
+    isInterval && { label: "Split Row", icon: "rows", disabled: ctx.rows.length !== 1, onClick: () => setModal({ type: "split", row: ctx.rows[0] }) },
+    { label: "Insert Row Above", icon: "plus", disabled: ctx.rows.length !== 1, onClick: () => run("/insert", { rowId: ctx.rows[0].id, position: "above" }) },
+    { label: "Insert Row Below", icon: "plus", disabled: ctx.rows.length !== 1, onClick: () => run("/insert", { rowId: ctx.rows[0].id, position: "below" }) },
+  ].filter(Boolean);
   const sum = st.data.summary;
   const ga = { nextError: (d) => TableGrid.api?.nextError(d), errorsOnly: (v) => TableGrid.api?.errorsOnly(v), jump: (d) => TableGrid.api?.jump(d), csv: () => TableGrid.api?.csv() };
   const yes = (b) => (b ? "Yes" : "No");
@@ -214,14 +257,16 @@ function TableView({ hole, table, editable, reason, panel }) {
         <span class="spacer"></span>
         ${editable && sel.length > 0 && html`<button class="btn" onClick=${del}><${Icon} name="trash" />Delete ${sel.length} row${sel.length === 1 ? "" : "s"}</button>`}
       </div>
-      <${TableGrid} hole=${hole} table=${table} editable=${editable} state=${st.data} onState=${onState} />
+      <${TableGrid} hole=${hole} table=${table} editable=${editable} state=${st.data} onState=${onState} onContext=${setCtx} />
+      ${ctx && html`<div class="menu" role="menu" style=${`position:fixed;left:${ctx.x}px;top:${ctx.y}px;right:auto`} onClick=${(e) => e.stopPropagation()}>
+        ${ctxItems.map((it) => html`<button disabled=${it.disabled} onClick=${() => { setCtx(null); it.onClick(); }}><${Icon} name=${it.icon} />${it.label}</button>`)}</div>`}
     </div>
     <${Panel} title="TABLE PROPERTIES" open=${panel}>
       <${Section} title=${table.name}><dl><dt>Description</dt><dd>${table.description || "—"}</dd><dt>Table Type</dt><dd>${{ interval: "Interval", depth: "Depth", data: "Data" }[table.rule_type]}</dd></dl></${Section}>
       <${Section} title="Table Data"><dl><dt>Status</dt><dd>${STATUS[hole.status]}</dd><dt>Row Count</dt><dd>${sum.rowCount}</dd><dt>Total Depth</dt><dd>${sum.totalDepth || "—"}</dd></dl>
         <div class="row"><button class="iconbtn" title="Download" aria-label="Download" onClick=${() => ga.csv()}><${Icon} name="download" /></button>
           <button class="iconbtn" title="Create Rows" aria-label="Create Rows" disabled=${!editable || table.rule_type !== "interval"} onClick=${() => setModal("create")}><${Icon} name="rows" /></button>
-          <button class="iconbtn" title="Copy Rows (planned M2)" aria-label="Copy Rows" disabled><${Icon} name="copy" /></button>
+          <button class="iconbtn" title="Copy Rows" aria-label="Copy Rows" disabled=${!editable || !isInterval} onClick=${() => setModal("copy")}><${Icon} name="copy" /></button>
           <button class="iconbtn" title="Jump to Depth" aria-label="Jump to Depth" disabled=${table.rule_type === "data"} onClick=${() => setModal("jump")}><${Icon} name="jump" /></button></div></${Section}>
       <${Section} title="Table Validations"><dl><dt>Linked to Litho</dt><dd>${yes(table.special_type === "lithology")}</dd><dt>Allow Gaps</dt><dd>${yes(table.allow_gaps)}</dd>
         <dt>Allow Overlaps</dt><dd>${yes(table.allow_overlaps)}</dd><dt>Allow Duplicates</dt><dd>${yes(table.allow_duplicates)}</dd>
@@ -229,6 +274,9 @@ function TableView({ hole, table, editable, reason, panel }) {
     </${Panel}>
     ${modal === "create" && html`<${CreateRows} table=${table} hole=${hole} onClose=${() => setModal(null)} onDone=${(s) => st.setData(s)} />`}
     ${modal === "jump" && html`<${JumpToDepth} onClose=${() => setModal(null)} onJump=${(d) => ga.jump(d)} />`}
+    ${modal === "copy" && html`<${CopyRowsModal} tables=${others} onClose=${() => setModal(null)} onCopy=${(src) => run("/copy", { sourceTableId: src }, (s) => `Copied ${s.copied} row(s)`)} />`}
+    ${modal?.type === "merge" && html`<${MergeModal} rows=${modal.rows} onClose=${() => setModal(null)} onMerge=${(keep) => run("/merge", { rowIds: modal.rows.map((r) => r.id), keepRowId: keep }, "Intervals merged")} />`}
+    ${modal?.type === "split" && html`<${SplitModal} row=${modal.row} onClose=${() => setModal(null)} onSplit=${(d) => run("/split", { rowId: modal.row.id, depth: d }, "Interval split")} />`}
   </div>`;
 }
 
@@ -267,7 +315,7 @@ export function HolePage({ holeId, sheet }) {
         <${Menu} left items=${[{ label: "Edit Name", icon: "edit", disabled: !canWrite || !active, onClick: () => setModal("rename") },
           { label: "Change State", icon: "state", disabled: !canWrite, onClick: () => setModal("state") },
           { label: "Export", icon: "download", onClick: () => setModal("export") },
-          { label: "Clone", icon: "copy", disabled: true, title: "Planned for M2", onClick: () => {} },
+          { label: "Clone", icon: "copy", disabled: !canWrite, onClick: () => setModal("clone") },
           { label: "Delete", icon: "trash", disabled: !canWrite || hole.state === "locked", onClick: () => setModal("delete") }]} />`}
       right=${html`<div class="row" style="margin-left:auto">
         ${!active || !canWrite ? html`<span class="iconbtn" title="Read only"><${Icon} name="eye" /></span>`
@@ -285,6 +333,7 @@ export function HolePage({ holeId, sheet }) {
         <${Panel} open=${panel}><${HoleProperties} hole=${hole} project=${project} />
           <${Section} title="Tables">${tables.map((t) => html`<a href=${`#/holes/${hole.id}?sheet=${t.id}`}>${t.name}</a>`)}</${Section}></${Panel}></div>`}
   </div>
+  ${modal === "clone" && html`<${CloneHole} hole=${hole} tables=${tables} onClose=${() => setModal(null)} onDone=${(h) => navigate(`/holes/${h.id}`)} />`}
   ${modal === "rename" && html`<${RenameHole} hole=${hole} onClose=${() => setModal(null)} onDone=${() => ld.reload()} />`}
   ${modal === "state" && html`<${ChangeState} holes=${[hole]} onClose=${() => setModal(null)} onDone=${() => ld.reload()} />`}
   ${modal === "export" && html`<${ExportOptions} count=${1} onClose=${() => setModal(null)} onExport=${(o) => exportHoles(hole.projectId, [hole.id], o)} />`}

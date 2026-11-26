@@ -10,14 +10,14 @@ CoreBase is a web app for logging drill holes: configurable headers and interval
 | Shell | Sidebar (Home, Projects, Export Templates, Reporting, Events, Site Settings), top bar, account menu, Leave Feedback |
 | Home | Recent Projects, Recent Events timeline |
 | Projects | Tiles/list views, search, paging |
-| Drill Holes | Search, Activity/State filter, **New** (auto-numbered MX-000…), **Import** CSV, bulk **Export**, **Change State** (Active/Locked/Archived), Edit Name, typed-name Delete, Properties panel |
+| Drill Holes | Search, Activity/State filter, **New** (auto-numbered MX-000…), **Import** CSV, bulk **Export**, **Change State** (Active/Locked/Archived), Edit Name, Clone (choose tables, clone files), typed-name Delete, Properties panel |
 | Hole header | Autosave on blur, required/min/max/list/date checks with inline errors, file field, **Status** New → In Progress (only when the header is valid), locked = read-only |
-| Tables | AG Grid: blank last row, From prefilled from previous To, Thickness, red error cells with messages (`To must be greater than From.`, `Overlap 5 - 10 is not allowed.`, `Gap 5 - 7 is not allowed.`), ‹ › error navigation, show-only-errors, Create Rows, Jump to Depth, delete rows, download CSV |
-| Events | Events list, Jobs list with download/log; Posts placeholder |
+| Tables | AG Grid: blank last row, From prefilled from previous To, Thickness, red error cells with messages (`To must be greater than From.`, `Overlap 5 - 10 is not allowed.`, `Gap 5 - 7 is not allowed.`), ‹ › error navigation, show-only-errors, Create Rows, Jump to Depth, Copy Rows, right-click menu (Delete Selected Row(s), Merge, Split Row, Insert Row Above/Below), download CSV |
+| Events | Events list, Jobs list with download/log, Posts with replies, Visible By and Link to Object |
 | Site Settings | Lists (values, colours, active), Tables (type, gaps/overlaps/duplicates, overlap policy, columns), Headers (fields), Activities (header + tables, prefix), Projects (activities, members editor/read-only), Users (admin, reviewer, active, reset password) |
 | Jobs | Import is all-or-nothing with a downloadable error log; export ZIP (one CSV per header/table, CRLF, quoting option, date format), links expire after 3 days |
 
-Not yet built: posts, clone, merge/split/insert rows, copy rows, import mapping UI, export templates, striplog, maps, sampling/dispatch, QAQC charts. 
+Not yet built: import mapping UI, export templates, Fields library, validation formulas, striplog, maps/coordinates, sampling/dispatch, QAQC charts, custom reports.
 
 ## Deploy to Render (about 5 minutes)
 

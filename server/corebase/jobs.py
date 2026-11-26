@@ -306,8 +306,9 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
         upd["log_file_id"] = store_file(db, f"{job['name']} log.csv", write_csv([log_head] + warnings),
                                         "text/csv", user["id"])
     db.update("jobs", job["id"], upd)
-    emit(db, user, "imported", f"Imported {len(holes_touched)} holes into {activity['name']}",
+    emit(db, user, "imported", f"Imported drill holes into activity {activity['name']}",
          project_id=project["id"], job_id=job["id"])
+    emit(db, user, "job_finished", f"Data import finished ({job['name']})", project_id=project["id"], job_id=job["id"])
 
 
 # ---------------------------------------------------------------- export
@@ -367,7 +368,7 @@ def run_export(db: Session, job: dict, cfg: dict) -> None:
     db.update("jobs", job["id"], {"status": "succeeded", "progress": 100, "finished_at": now(),
                                   "output_file_id": fid, "expires_at": expires,
                                   "error_summary": f"Exported {len(holes)} holes."})
-    emit(db, user, "exported", f"Exported {len(holes)} holes", project_id=job["project_id"], job_id=job["id"])
+    emit(db, user, "exported", f"Data export finished ({job['name']})", project_id=job["project_id"], job_id=job["id"])
 
 
 HANDLERS = {"import": run_import, "export": run_export}

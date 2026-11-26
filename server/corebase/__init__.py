@@ -84,8 +84,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         return ApiError(404, "NOT_FOUND", "Not found.").response()
 
     # ---- API blueprints ---------------------------------------------
-    from .api import auth, config_api, holes, jobs_api, projects, rows, users
-    for bp in (auth.bp, users.bp, projects.bp, config_api.bp, holes.bp, rows.bp, jobs_api.bp):
+    from .api import auth, config_api, holes, jobs_api, posts, projects, rows, users
+    for bp in (auth.bp, users.bp, projects.bp, config_api.bp, holes.bp, rows.bp, jobs_api.bp, posts.bp):
         app.register_blueprint(bp, url_prefix="/api")
 
     @app.get("/healthz")

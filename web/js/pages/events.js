@@ -1,4 +1,5 @@
 // SCR-40/41/42 Events · Posts · Jobs.
+import { PostsTab } from "./posts.js";
 import { html, useState, api, useLoad, Loading, ErrorBox, Icon, Pager, Search, PageHead, Empty, Menu, fmtDateTime, initials, fileUrl, JOBSTATUS } from "../lib.js";
 
 function EventsTab() {
@@ -35,5 +36,5 @@ function JobsTab() {
 export function EventsPage({ tab }) {
   const tabs = [{ label: "Events", href: "/events?tab=events", active: tab === "events" }, { label: "Posts", href: "/events?tab=posts", active: tab === "posts" }, { label: "Jobs", href: "/events?tab=jobs", active: tab === "jobs" }];
   return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Events" }]} title="Events" tabs=${tabs} />
-    ${tab === "jobs" ? html`<${JobsTab} />` : tab === "posts" ? html`<div class="card"><${Empty} icon="msg" title="No Posts Yet." text="Posts and replies are planned for milestone M2." /></div>` : html`<${EventsTab} />`}</div>`;
+    ${tab === "jobs" ? html`<${JobsTab} />` : tab === "posts" ? html`<${PostsTab} />` : html`<${EventsTab} />`}</div>`;
 }

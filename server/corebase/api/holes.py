@@ -56,7 +56,7 @@ def create_hole(project: dict, activity: dict, number: str | None, values: dict 
          "status": status, "state": "active", "header_values": dumps(values or {}), "version": 1,
          "created_by": user["id"], "created_at": t, "updated_by": user["id"], "updated_at": t}
     g.db.insert("holes", h)
-    emit(g.db, user, "created", f"Created {number}", project_id=project["id"], hole_id=h["id"],
+    emit(g.db, user, "created", f"Created drill hole {number}", project_id=project["id"], hole_id=h["id"],
          target_path=hole_path(g.db, h))
     return h
 
@@ -174,7 +174,7 @@ def set_status(hid: str):
     if status != hole["status"]:
         g.db.update("holes", hid, {"status": status, "version": hole["version"] + 1,
                                    "updated_by": g.user["id"], "updated_at": now()})
-        emit(g.db, g.user, "status", f"Changed status of {hole['hole_number']} to {STATUSES[status]}",
+        emit(g.db, g.user, "status", f"Changed drill hole {hole['hole_number']} status to {STATUSES[status].lower()}",
              project_id=project["id"], hole_id=hid, target_path=hole_path(g.db, hole))
     return jsonify(serialize_hole(g.db, g.db.one("SELECT * FROM holes WHERE id = ?", [hid])))
 
@@ -193,7 +193,7 @@ def set_state():
         if hole["state"] != state:
             g.db.update("holes", hid, {"state": state, "version": hole["version"] + 1,
                                        "updated_by": g.user["id"], "updated_at": now()})
-            emit(g.db, g.user, "state", f"Changed state of {hole['hole_number']} to {STATES[state]}",
+            emit(g.db, g.user, "state", f"Changed drill hole {hole['hole_number']} state from {hole['state']} to {state}",
                  project_id=project["id"], hole_id=hid, target_path=hole_path(g.db, hole))
         out.append(hid)
     return jsonify(updated=out)
@@ -213,7 +213,7 @@ def rename(hid: str):
         raise ApiError(409, "NAME_TAKEN", f"Hole {number} already exists in this project.")
     g.db.update("holes", hid, {"hole_number": number, "version": hole["version"] + 1,
                                "updated_by": g.user["id"], "updated_at": now()})
-    emit(g.db, g.user, "renamed", f"Renamed {hole['hole_number']} to {number}", project_id=project["id"],
+    emit(g.db, g.user, "renamed", f"Renamed drill hole {hole['hole_number']} to {number}", project_id=project["id"],
          hole_id=hid, target_path=hole_path(g.db, {**hole, "hole_number": number}))
     return jsonify(serialize_hole(g.db, g.db.one("SELECT * FROM holes WHERE id = ?", [hid])))
 
@@ -230,7 +230,7 @@ def delete(hid: str):
     g.db.execute("DELETE FROM table_rows WHERE hole_id = ?", [hid])
     g.db.execute("DELETE FROM files WHERE hole_id = ?", [hid])
     g.db.execute("DELETE FROM holes WHERE id = ?", [hid])
-    emit(g.db, g.user, "deleted", f"Deleted {hole['hole_number']}", project_id=project["id"], target_path=path)
+    emit(g.db, g.user, "deleted", f"Deleted drill hole {hole['hole_number']}", project_id=project["id"], target_path=path)
     return jsonify(ok=True)
 
 
@@ -289,3 +289,38 @@ def download(fid: str):
     safe = f["filename"].replace('"', "")
     return Response(blob(f["data"]), mimetype=f["mime"] or "application/octet-stream",
                     headers={"Content-Disposition": f'attachment; filename="{safe}"'})
+
+
+@bp.post("/holes/<hid>/clone")
+@login_required
+def clone(hid: str):
+    """Clone modal: copy header values, the selected tables' rows and (optionally) files to a new hole."""
+    hole, project = require_hole(hid, "edit")
+    d = request.get_json(silent=True) or {}
+    activity = g.db.one("SELECT * FROM activities WHERE id = ?", [hole["activity_id"]])
+    allowed = set(loads(activity["table_ids"], []))
+    table_ids = [t for t in (d.get("tableIds") if d.get("tableIds") is not None else list(allowed)) if t in allowed]
+    number = (d.get("holeNumber") or "").strip()
+    if not number and not activity["auto_increment"]:
+        number = f"{hole['hole_number']}-copy"
+    vals = loads(hole["header_values"], {})
+    a = g.db.one("SELECT header_id FROM activities WHERE id = ?", [hole["activity_id"]])
+    header = header_def(g.db, a["header_id"] if a else None) or {"fields": []}
+    file_fields = {f["id"] for f in header["fields"] if f["type"] == "file"}
+    if not d.get("cloneFiles", True):
+        vals = {k: v for k, v in vals.items() if k not in file_fields}
+    new = create_hole(project, activity, number, vals, status="new")
+    t = now()
+    for tid in table_ids:
+        for r in g.db.all("SELECT * FROM table_rows WHERE hole_id = ? AND table_id = ?", [hid, tid]):
+            g.db.insert("table_rows", {"id": new_id(), "hole_id": new["id"], "table_id": tid,
+                                       "depth_from": r["depth_from"], "depth_to": r["depth_to"], "vals": r["vals"],
+                                       "version": 1, "created_by": g.user["id"], "created_at": t,
+                                       "updated_by": g.user["id"], "updated_at": t})
+    if d.get("cloneFiles", True):
+        for f in g.db.all("SELECT * FROM files WHERE hole_id = ?", [hid]):
+            g.db.insert("files", {**f, "id": new_id(), "hole_id": new["id"], "data": blob(f["data"]),
+                                  "created_by": g.user["id"], "created_at": t})
+    emit(g.db, g.user, "cloned", f"Cloned drill hole {hole['hole_number']} to {new['hole_number']}",
+         project_id=project["id"], hole_id=new["id"], target_path=hole_path(g.db, new))
+    return jsonify(serialize_hole(g.db, new)), 201

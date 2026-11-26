@@ -79,6 +79,11 @@ CREATE TABLE IF NOT EXISTS events (
   description TEXT NOT NULL, project_id TEXT, hole_id TEXT, target_path TEXT,
   job_id TEXT, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_events_created ON events (created_at);
+CREATE TABLE IF NOT EXISTS posts (
+  id TEXT PRIMARY KEY, author_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT,
+  project_id TEXT, hole_id TEXT, visibility TEXT NOT NULL DEFAULT 'everyone',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_posts_created ON posts (created_at);
 CREATE TABLE IF NOT EXISTS row_history (
   id TEXT PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
   before_json TEXT, after_json TEXT, changed_by TEXT, changed_at TEXT NOT NULL);
