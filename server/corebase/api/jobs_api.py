@@ -7,7 +7,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from ..db import dumps, loads, new_id, now
 from ..errors import ApiError
-from ..jobs import job_name, plan_file, read_csv, store_file
+from ..jobs import COORD_DEFS, job_name, plan_file, read_csv, store_file
 from ..services import activity_bundle
 from ..security import login_required, require_hole, require_project
 from .projects import page_args
@@ -84,6 +84,9 @@ def preview_import(pid: str):
     targets = [{"id": "header", "name": b["header"]["name"] or "Header", "kind": "header",
                 "fields": [{"id": f["id"], "name": f["name"], "type": f["type"], "required": f.get("required", False)}
                            for f in b["header"]["fields"] if f["type"] != "file"]}]
+    targets.append({"id": "coordinates", "name": "Coordinates", "kind": "coordinates",
+                    "fields": [{"id": d["id"], "name": d["name"], "type": d["type"], "required": d["id"] in ("x", "y")}
+                               for d in COORD_DEFS]})
     targets += [{"id": t["id"], "name": t["name"], "kind": t["rule_type"],
                  "fields": [{"id": c["id"], "name": c["name"], "type": c["type"], "required": c.get("required", False)}
                             for c in t["columns"]]} for t in b["tables"]]

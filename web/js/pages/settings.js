@@ -9,9 +9,10 @@ const KINDS = {
   headers: { group: "Logging", label: "Headers", one: "Header", api: "/config/headers" },
   activities: { group: "Activities and Projects", label: "Activities", one: "Activity", api: "/config/activities" },
   projects: { group: "Activities and Projects", label: "Projects", one: "Project", api: "/projects?size=100" },
+  grids: { group: "Activities and Projects", label: "Grids", one: "Grid", api: "/grids" },
   users: { group: "Account", label: "Users", one: "User", api: "/users" },
 };
-const GROUP_TABS = { Logging: ["lists", "tables", "fields", "headers"], "Activities and Projects": ["activities", "projects"], Account: ["users"] };
+const GROUP_TABS = { Logging: ["lists", "tables", "fields", "headers"], "Activities and Projects": ["activities", "projects", "grids"], Account: ["users"] };
 const TYPES = [["text", "Text"], ["numeric", "Numeric"], ["checkbox", "Checkbox"], ["list", "List"], ["date", "Date"], ["file", "File"]];
 const RULES = { interval: "Interval", depth: "Depth", data: "Data" };
 
@@ -23,7 +24,7 @@ function Cards() {
       ${card("Logging", "Configure lists, tables, fields and headers used to log drill holes.", [["Lists", "/configuration/lists"], ["Tables", "/configuration/tables"], ["Fields", "/configuration/fields"], ["Headers", "/configuration/headers"]])}
       ${card("Sampling", "Configure sample lists, dispatch fields and analysis workflows.", [["Sample Lists"], ["Dispatch Fields"], ["Dispatch Headers"], ["Analysis Workflows"]])}
       ${card("Validations and Workflows", "Custom validation rules and workflows.", [["Validations"]], true)}
-      ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups"], ["Projects", "/configuration/projects"], ["Grids"]])}
+      ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups"], ["Projects", "/configuration/projects"], ["Grids", "/configuration/grids"]])}
       ${card("Integrations", "Connect CoreBase to other systems.", [["API (planned)"]])}
       ${card("Account", "Manage users and categories.", [["Users", "/configuration/users"], ["Categories"], ["Tech Previews"]])}
     </div></div>`;
@@ -31,19 +32,22 @@ function Cards() {
 
 function Collection({ kind }) {
   const k = KINDS[kind]; const { data, error, loading, reload } = useLoad(() => api.get(k.api), [kind]);
-  const [q, setQ] = useState(""); const [focus, setFocus] = useState(null); const [del, setDel] = useState(null); const [newUser, setNewUser] = useState(false);
+  const [q, setQ] = useState(""); const [focus, setFocus] = useState(null); const [del, setDel] = useState(null); const [newUser, setNewUser] = useState(false); const [newGrid, setNewGrid] = useState(false);
   const [sort, th] = useSort("name");
   const tabs = GROUP_TABS[k.group].map((t) => ({ label: KINDS[t].label, href: `/configuration/${t}`, active: t === kind }));
   const items = (data?.items || []).filter((x) => !q || (x.name + " " + (x.description || "") + " " + (x.email || "")).toLowerCase().includes(q.toLowerCase()));
   const open = (x) => navigate(`/configuration/${kind}/${x.id}`);
-  const remove = (x) => api.del(kind === "projects" ? `/projects/${x.id}?confirm=${encodeURIComponent(x.name)}` : `${k.api}/${x.id}`).then(() => { toast(`Deleted ${x.name}`); reload(); });
+  const remove = (x) => api.del(kind === "grids" ? `/config/grids/${x.id}` : kind === "projects" ? `/projects/${x.id}?confirm=${encodeURIComponent(x.name)}` : `${k.api}/${x.id}`).then(() => { toast(`Deleted ${x.name}`); reload(); });
   const f = items.find((x) => x.id === focus);
   return html`<div class="page"><div class="page-body">
     <${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: k.group }]} title=${k.group} tabs=${tabs} />
     <div class="toolbar"><span class="muted small">${items.length} ${k.label}</span><span class="spacer"></span><${Search} value=${q} onInput=${setQ} />
-      ${kind !== "fields" && html`<button class="btn primary" onClick=${() => (kind === "users" ? setNewUser(true) : navigate(`/configuration/${kind}/new`))}><${Icon} name="plus" />New</button>`}</div>
+      ${kind !== "fields" && html`<button class="btn primary" onClick=${() => (kind === "users" ? setNewUser(true) : kind === "grids" ? setNewGrid(true) : navigate(`/configuration/${kind}/new`))}><${Icon} name="plus" />New</button>`}</div>
     <div class="card">${loading && !data ? html`<${Loading} />` : error ? html`<${ErrorBox} error=${error} />` : !items.length ? html`<${Empty} title=${`No ${k.label} Matched Your Search.`} />` :
-      kind === "fields" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("type", "Type")}<th>Required</th><th>List</th><th>Bounds</th><th>Used In</th></tr></thead>
+      kind === "grids" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("code", "Code")}<th>Type</th><th>Definition</th><th class="menu"></th></tr></thead>
+        <tbody>${sortBy(items, sort.key, sort.dir).map((g) => html`<tr><td>${g.name}</td><td>${g.code}</td><td>${g.geographic ? "Geographic (lat/long)" : "Projected"}</td>
+          <td class="small muted">${g.proj4}</td><td class="menu"><${Menu} items=${[{ label: "Delete", icon: "trash", onClick: () => setDel(g) }]} /></td></tr>`)}</tbody></table>`
+      : kind === "fields" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("type", "Type")}<th>Required</th><th>List</th><th>Bounds</th><th>Used In</th></tr></thead>
         <tbody>${sortBy(items, sort.key, sort.dir).map((f) => html`<tr><td>${f.name}</td><td>${TYPES.find(([t]) => t === f.type)?.[1] || f.type}</td><td>${f.required ? "Yes" : ""}</td><td>${f.list}</td>
           <td class="muted">${f.min != null || f.max != null ? `${f.min ?? "…"} – ${f.max ?? "…"}` : ""}</td>
           <td><a href=${`#/configuration/${f.usedIn.type === "header" ? "headers" : "tables"}/${f.usedIn.id}`}>${f.usedIn.type === "header" ? "Header" : "Table"}: ${f.usedIn.name}</a></td></tr>`)}</tbody></table>`
@@ -64,6 +68,7 @@ function Collection({ kind }) {
     : html`<div class="empty"><div>Select ${/^[aeiou]/i.test(k.one) ? "an" : "a"} ${k.one.toLowerCase()} to see more details.</div></div>`}</${Panel}>
   ${del && html`<${TypedDelete} title=${`Delete ${k.one}`} what=${k.one.toLowerCase()} name=${del.name} onClose=${() => setDel(null)} onConfirm=${() => remove(del)} />`}
   ${newUser && html`<${NewUser} onClose=${() => setNewUser(false)} onDone=${reload} />`}
+  ${newGrid && html`<${NewGrid} onClose=${() => setNewGrid(false)} onDone=${reload} />`}
   </div>`;
 }
 
@@ -237,6 +242,18 @@ function ProjectEditor({ id }) {
       <${Menu} left items=${avail.map((u) => ({ label: `${u.name} (${u.email})`, onClick: () => setMembers([...d.members, { id: u.id, role: "editor" }]) }))}
         trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Assign Users</button>`} />
       <div class="small muted">Administrators can see every project without being assigned.</div>`} />`;
+}
+
+// ------------------------------------------------------------------ grids
+function NewGrid({ onClose, onDone }) {
+  const [d, setD] = useState({ name: "", code: "", proj4: "", geographic: false });
+  const go = () => api.post("/config/grids", d).then(() => { toast("Grid created"); onDone(); onClose(); }, toastError);
+  return html`<${Modal} title="New Grid" icon="map" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!d.name.trim()} onClick=${go}>Create</button>`}>
+    <${Field} label="Name" required><input value=${d.name} onInput=${(e) => setD({ ...d, name: e.target.value })} placeholder="WGS 84 / UTM zone 36S" /></${Field}>
+    <${Field} label="Code"><input value=${d.code} onInput=${(e) => setD({ ...d, code: e.target.value })} placeholder="EPSG:32736" /></${Field}>
+    <${Field} label="proj4 definition (for the map)"><input value=${d.proj4} onInput=${(e) => setD({ ...d, proj4: e.target.value })} placeholder="+proj=utm +zone=36 +south +datum=WGS84 +units=m +no_defs" /></${Field}>
+    <label class="check"><input type="checkbox" checked=${d.geographic} onChange=${(e) => setD({ ...d, geographic: e.target.checked })} />Geographic (latitude / longitude)</label>
+  </${Modal}>`;
 }
 
 // ------------------------------------------------------------------ users

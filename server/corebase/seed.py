@@ -9,12 +9,23 @@ from .security import hash_password
 log = logging.getLogger(__name__)
 
 
+GRIDS = [
+    ("WGS 84", "EPSG:4326", "+proj=longlat +datum=WGS84 +no_defs", 1),
+    ("WGS 84 / UTM zone 37S", "EPSG:32737", "+proj=utm +zone=37 +south +datum=WGS84 +units=m +no_defs", 0),
+    ("Arc 1960 / UTM zone 37S", "EPSG:21037", "+proj=utm +zone=37 +south +ellps=clrk80 +towgs84=-160,-6,-302,0,0,0,0 +units=m +no_defs", 0),
+    ("GDA2020 / MGA zone 50", "EPSG:7850", "+proj=utm +zone=50 +south +ellps=GRS80 +units=m +no_defs", 0),
+]
+
+
 def seed(db: Session, cfg: dict) -> None:
     if not db.one("SELECT id FROM users LIMIT 1"):
         db.insert("users", {"id": new_id(), "email": cfg["ADMIN_EMAIL"].lower().strip(),
                             "name": cfg["ADMIN_NAME"], "password_hash": hash_password(cfg["ADMIN_PASSWORD"]),
                             "is_admin": 1, "user_type": "user", "active": 1, "created_at": now()})
         log.info("Seeded admin user %s", cfg["ADMIN_EMAIL"])
+    if not db.one("SELECT id FROM grids LIMIT 1"):
+        for name, code, proj4, geo in GRIDS:
+            db.insert("grids", {"id": new_id(), "name": name, "code": code, "proj4": proj4, "geographic": geo, "created_at": now()})
     if cfg.get("DEMO_DATA") and not db.one("SELECT id FROM activities LIMIT 1"):
         seed_demo(db)
         log.info("Seeded demo configuration")

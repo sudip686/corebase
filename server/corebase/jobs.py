@@ -137,6 +137,10 @@ def norm(name: str) -> str:
     return re.sub(r"(m|ft)$", "", n) if re.search(r"[_ ](m|ft)$", (name or "").lower()) else n
 
 
+COORD_DEFS = [{"id": "x", "name": "Easting", "type": "numeric", "aliases": {"easting", "east", "x", "longitude", "lon", "long"}},
+              {"id": "y", "name": "Northing", "type": "numeric", "aliases": {"northing", "north", "y", "latitude", "lat"}},
+              {"id": "z", "name": "Elevation", "type": "numeric", "aliases": {"elevation", "elev", "z", "rl", "collarrl"}},
+              {"id": "grid", "name": "Grid", "type": "text", "aliases": {"grid", "crs", "epsg", "datum"}}]
 HOLE_KEYS = {"holeid", "hole", "holenumber", "holeno", "bhid"}
 FROM_KEYS = {"from", "depthfrom", "fromdepth", "depth"}
 TO_KEYS = {"to", "depthto", "todepth"}
@@ -178,7 +182,8 @@ def plan_file(head: list[str], fmap: dict, header_fields: list, tables: list) ->
         next((i for i, k in enumerate(keys) if k in FROM_KEYS), None)
     out["to_idx"] = idx(fmap.get("toColumn")) if fmap.get("toColumn") else \
         next((i for i, k in enumerate(keys) if k in TO_KEYS), None)
-    target = fmap.get("target") or ("table" if out["from_idx"] is not None else "header")
+    coord_hits = sum(1 for k in keys for d in COORD_DEFS[:2] if k in d["aliases"])
+    target = fmap.get("target") or ("table" if out["from_idx"] is not None else "coordinates" if coord_hits == 2 else "header")
     out["target"] = target
     if target == "skip":
         return out
@@ -187,6 +192,8 @@ def plan_file(head: list[str], fmap: dict, header_fields: list, tables: list) ->
         return out
     if target == "header":
         defs = header_fields
+    elif target == "coordinates":
+        defs = COORD_DEFS
     else:
         table = next((t for t in tables if t["id"] == target), None) if target != "table" else None
         if table is None:
@@ -200,7 +207,10 @@ def plan_file(head: list[str], fmap: dict, header_fields: list, tables: list) ->
             return out
         out["table"], out["target"], defs = table, table["id"], table["columns"]
     by_name = {norm(d["name"]): d for d in defs}
-    skip = {out["hole_idx"]} | ({out["from_idx"], out["to_idx"]} if target != "header" else set())
+    for d in defs:
+        for a in d.get("aliases", ()):
+            by_name.setdefault(a, d)
+    skip = {out["hole_idx"]} | ({out["from_idx"], out["to_idx"]} if target not in ("header", "coordinates") else set())
     explicit = fmap.get("columns") or {}
     for i, h in enumerate(head):
         if i in skip:
@@ -229,6 +239,9 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
     problems: list[list] = []
     warnings: list[list] = []
     header_rows: dict[str, dict] = {}          # hole -> {field_id: value}
+    coord_rows: dict[str, dict] = {}           # hole -> {x, y, z, grid}
+    grids = {**{r["name"].lower(): r for r in db.all("SELECT * FROM grids")},
+             **{(r["code"] or "").lower(): r for r in db.all("SELECT * FROM grids") if r["code"]}}
     table_rows: dict[tuple[str, str], list] = {}  # (hole, table_id) -> [(line, from, to, vals, file)]
 
     def problem(file, line, hole, col, value, rule, msg):
@@ -262,6 +275,21 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
                 problem(name, ln, "", head[hole_idx], "", "REQUIRED", "HoleID is required")
                 continue
             vals = {}
+            if target == "coordinates":
+                c = {d["id"]: r[i].strip() for i, d in colmap.items()}
+                gname = (c.get("grid") or p.get("gridName") or "WGS 84").lower()
+                gr = grids.get(gname)
+                if not gr:
+                    problem(name, ln, hole, "Grid", c.get("grid", ""), "UNKNOWN_GRID", f"{c.get('grid')} is not a grid in Site Settings")
+                    continue
+                from .api.coordinates import check_coords
+                for iss in check_coords(gr, c.get("x"), c.get("y"), c.get("z")):
+                    col = next((head[i] for i, d in colmap.items() if d["id"] == iss["field"]), iss["field"])
+                    problem(name, ln, hole, col, c.get(iss["field"], ""), iss["code"], iss["message"])
+                if hole in coord_rows:
+                    problem(name, ln, hole, head[hole_idx], hole, "DUPLICATE_HOLE", f"Hole {hole} appears more than once")
+                coord_rows[hole] = {**c, "grid_id": gr["id"]}
+                continue
             for i, d in colmap.items():
                 raw = r[i].strip()
                 for iss in V.validate_value({**d, "required": False}, raw, lv):
@@ -297,7 +325,7 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
 
     # commit (single transaction)
     created = 0
-    holes_touched = set(header_rows) | {h for h, _ in table_rows}
+    holes_touched = set(header_rows) | set(coord_rows) | {h for h, _ in table_rows}
     t = now()
     hole_ids = {}
     for number in sorted(holes_touched):
@@ -323,6 +351,9 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
             db.update("holes", h["id"], {"header_values": dumps(vals), "version": h["version"] + 1,
                                          "updated_by": user["id"], "updated_at": t})
         hole_ids[number] = h["id"]
+    from .api.coordinates import save_coords
+    for number, c in coord_rows.items():
+        save_coords(db, user, hole_ids[number], c["grid_id"], c.get("x"), c.get("y"), c.get("z"))
     for (number, tid), items in table_rows.items():
         hid = hole_ids[number]
         db.execute("DELETE FROM table_rows WHERE hole_id = ? AND table_id = ?", [hid, tid])  # replace (POC)
@@ -377,6 +408,7 @@ def run_export(db: Session, job: dict, cfg: dict) -> None:
             hs = sorted(hs, key=lambda x: x["hole_number"])
             aname = safe_name(b["activity"]["name"])
             specs = (tpl or {}).get("files") or [{"name": f"{aname} - {b['header']['name'] or 'Header'}", "source": "header"}] + \
+                [{"name": f"{aname} - Coordinates", "source": "coordinates"}] + \
                 [{"name": f"{aname} - {t['name']}", "source": t["id"]} for t in b["tables"]]
             for spec in specs:
                 body = _export_file(db, b, hs, spec, date_format)
@@ -410,6 +442,13 @@ def _export_file(db: Session, b: dict, holes: list, spec: dict, date_format: str
         for h in holes:
             hv = loads(h["header_values"], {})
             rows.append([h["hole_number"], h["status"], h["state"]] + [_fmt_value(f, hv.get(f["id"]), date_format) for f in fields])
+        return rows
+    if spec["source"] == "coordinates":
+        from .api.coordinates import coords_of
+        rows = [["Hole Number", "Grid", "Easting", "Northing", "Elevation"]]
+        for h in holes:
+            c = coords_of(db, h["id"])
+            rows.append([h["hole_number"], (c["grid"] or {}).get("name", "") if c else "", *((c[k] or "") if c else "" for k in ("x", "y", "z"))])
         return rows
     t = next((x for x in b["tables"] if x["id"] == spec["source"]), None)
     if t is None:

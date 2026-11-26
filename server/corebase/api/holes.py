@@ -111,6 +111,10 @@ def get_hole(hid: str):
     hole, project = require_hole(hid)
     bundle = activity_bundle(g.db, hole["activity_id"])
     out = serialize_hole(g.db, hole, header=bundle["header"])
+    from .coordinates import check_coords, coords_of
+    co = coords_of(g.db, hid)
+    out.update(coordinates=co, coordinateIssues=check_coords(co["grid"] if co else None, *(co[k] if co else None for k in ("x", "y", "z")))
+               if co else [])
     out.update(projectName=project["name"], role=project["_role"], bundle=bundle,
                headerIssues=[i.as_dict() for i in header_issues(g.db, hole, bundle["header"])],
                files={f["field_id"]: {"id": f["id"], "filename": f["filename"], "size": f["size"]}
@@ -229,6 +233,7 @@ def delete(hid: str):
     path = hole_path(g.db, hole)
     g.db.execute("DELETE FROM table_rows WHERE hole_id = ?", [hid])
     g.db.execute("DELETE FROM files WHERE hole_id = ?", [hid])
+    g.db.execute("DELETE FROM hole_coordinates WHERE hole_id = ?", [hid])
     g.db.execute("DELETE FROM holes WHERE id = ?", [hid])
     emit(g.db, g.user, "deleted", f"Deleted drill hole {hole['hole_number']}", project_id=project["id"], target_path=path)
     return jsonify(ok=True)
@@ -299,7 +304,8 @@ def clone(hid: str):
     d = request.get_json(silent=True) or {}
     activity = g.db.one("SELECT * FROM activities WHERE id = ?", [hole["activity_id"]])
     allowed = set(loads(activity["table_ids"], []))
-    table_ids = [t for t in (d.get("tableIds") if d.get("tableIds") is not None else list(allowed)) if t in allowed]
+    requested = d.get("tableIds") if d.get("tableIds") is not None else list(allowed) + ["coordinates"]
+    table_ids = [t for t in requested if t in allowed or t == "coordinates"]
     number = (d.get("holeNumber") or "").strip()
     if not number and not activity["auto_increment"]:
         number = f"{hole['hole_number']}-copy"
@@ -317,6 +323,9 @@ def clone(hid: str):
                                        "depth_from": r["depth_from"], "depth_to": r["depth_to"], "vals": r["vals"],
                                        "version": 1, "created_by": g.user["id"], "created_at": t,
                                        "updated_by": g.user["id"], "updated_at": t})
+    co = g.db.one("SELECT * FROM hole_coordinates WHERE hole_id = ?", [hid])
+    if co and ("coordinates" in table_ids or d.get("tableIds") is None or d.get("cloneCoordinates")):
+        g.db.insert("hole_coordinates", {**co, "hole_id": new["id"], "updated_by": g.user["id"], "updated_at": t})
     if d.get("cloneFiles", True):
         for f in g.db.all("SELECT * FROM files WHERE hole_id = ?", [hid]):
             g.db.insert("files", {**f, "id": new_id(), "hole_id": new["id"], "data": blob(f["data"]),

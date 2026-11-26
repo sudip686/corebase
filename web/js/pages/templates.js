@@ -41,7 +41,7 @@ function Collection() {
   </div>`;
 }
 
-const typeBadge = (src, tables) => (src === "header" ? "HEADER" : (tables.find((t) => t.id === src)?.special_type || "").toUpperCase() || "TABLE");
+const typeBadge = (src, tables) => (src === "header" ? "HEADER" : src === "coordinates" ? "COORDINATES" : (tables.find((t) => t.id === src)?.special_type || "").toUpperCase() || "TABLE");
 
 function Editor({ id }) {
   const ld = useLoad(() => api.get(`/export-templates/${id}`), [id]);
@@ -54,7 +54,7 @@ function Editor({ id }) {
   const bundles = sources.data?.activities || [];
   const headerFields = bundles.flatMap((b) => b.header.fields).filter((f, i, a) => a.findIndex((x) => x.id === f.id) === i);
   const tables = bundles.flatMap((b) => b.tables).filter((t, i, a) => a.findIndex((x) => x.id === t.id) === i);
-  const defsFor = (src) => (src === "header" ? headerFields : tables.find((t) => t.id === src)?.columns || []);
+  const defsFor = (src) => (src === "coordinates" ? [] : src === "header" ? headerFields : tables.find((t) => t.id === src)?.columns || []);
   const setFile = (i, p) => set({ files: d.files.map((f, j) => (j === i ? { ...f, ...p } : f)) });
   const dirty = JSON.stringify(d) !== JSON.stringify(ld.data);
   const save = async () => { setSaving(true); try { await api.put(`/export-templates/${id}`, d); toast("Export template saved"); ld.reload(); } catch (e) { toastError(e); } finally { setSaving(false); } };
@@ -81,7 +81,7 @@ function Editor({ id }) {
       <label class="check"><input type="checkbox" checked=${d.includeFiles} onChange=${(e) => set({ includeFiles: e.target.checked })} />Include files</label>
     </div></div>
     <div class="card"><div class="card-body">
-      <div class="row"><${Menu} left items=${[{ label: "Header", onClick: () => addSource("header", "Header") }, ...tables.map((t) => ({ label: t.name, onClick: () => addSource(t.id, t.name) }))]}
+      <div class="row"><${Menu} left items=${[{ label: "Header", onClick: () => addSource("header", "Header") }, { label: "Coordinates", onClick: () => addSource("coordinates", "Coordinates") }, ...tables.map((t) => ({ label: t.name, onClick: () => addSource(t.id, t.name) }))]}
         trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Select Tables</button>`} />
         ${sources.loading && html`<span class="small muted">Loading tables…</span>`}
         ${!sources.loading && !bundles.length && html`<span class="small muted">This project has no activities yet.</span>`}</div>
@@ -90,7 +90,7 @@ function Editor({ id }) {
         return html`<div class="section-block"><div class="row"><${Icon} name="file" /><input aria-label="File name" value=${f.name} onInput=${(e) => setFile(i, { name: e.target.value })} />
           <span class="badge special">${typeBadge(f.source, tables)}</span><span class="spacer"></span>
           <${Menu} items=${[{ label: "Remove file", icon: "trash", onClick: () => set({ files: d.files.filter((_, j) => j !== i) }) }]} /></div>
-          <div class="small muted" style="margin:6px 0">Hole Number${f.source === "header" ? ", Status, State" : tables.find((t) => t.id === f.source)?.rule_type === "interval" ? ", From, To" : ""} are always included.</div>
+          <div class="small muted" style="margin:6px 0">Hole Number${f.source === "coordinates" ? ", Grid, Easting, Northing, Elevation" : f.source === "header" ? ", Status, State" : tables.find((t) => t.id === f.source)?.rule_type === "interval" ? ", From, To" : ""} are always included.</div>
           ${cols.map((c) => { const def = defs.find((x) => x.id === c); return def && html`<div class="row small"><button class="iconbtn" aria-label="Move up" onClick=${() => moveCol(i, c, -1)}>▲</button><button class="iconbtn" aria-label="Move down" onClick=${() => moveCol(i, c, 1)}>▼</button>
             <span class="muted" style="width:32px">${def.type === "numeric" ? "123" : def.type === "list" ? "≣" : "ABC"}</span>${def.name}<span class="spacer"></span>
             <button class="iconbtn" aria-label="Remove column" onClick=${() => setFile(i, { columns: cols.filter((x) => x !== c) })}><${Icon} name="x" size="14" /></button></div>`; })}

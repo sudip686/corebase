@@ -1,4 +1,5 @@
 // SCR-04 Drill Holes register: filters, New, Import, bulk Export / Change State, row menu, properties.
+import { MapView } from "./coords.js";
 import { html, useState, useEffect, useRef, api, useLoad, Loading, ErrorBox, Icon, Pager, Search, PageHead, Panel, Section, Menu, Modal, Field,
   TypedDelete, Empty, fmtDate, fmtDateTime, navigate, toast, toastError, STATUS, STATE, fileUrl, useSort, sortBy } from "../lib.js";
 
@@ -52,7 +53,8 @@ export function ChangeState({ holes, onClose, onDone }) {
   </${Modal}>`;
 }
 
-export function CloneHole({ hole, tables, onClose, onDone }) {
+export function CloneHole({ hole, tables: activityTables, onClose, onDone }) {
+  const tables = [{ id: "coordinates", name: "Coordinates" }, ...activityTables];
   const [sel, setSel] = useState(tables.map((t) => t.id)); const [files, setFiles] = useState(true); const [busy, setBusy] = useState(false);
   const go = async () => { setBusy(true); try { const h = await api.post(`/holes/${hole.id}/clone`, { tableIds: sel, cloneFiles: files }); toast(`Cloned to ${h.holeNumber}`); onClose(); onDone(h); } catch (e) { toastError(e); setBusy(false); } };
   return html`<${Modal} title="Clone" icon="copy" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${busy} onClick=${go}>Clone</button>`}>
@@ -161,7 +163,7 @@ export function HoleProperties({ hole, project }) {
   const { data: ev } = useLoad(() => (hole ? api.get(`/events?holeId=${hole.id}&size=10`) : Promise.resolve(null)), [hole?.id]);
   if (!hole) return html`<${Section} title=${project.name}><div class="small muted">${project.description || ""}</div></${Section}>
     <div class="empty"><${Icon} name="folder" size="32" /><div>Select a drill hole to see more details.</div></div>`;
-  return html`<${Section} title="Map View"><div class="muted small">No Coordinates</div></${Section}>
+  return html`<${Section} title="Map View"><${MapView} hole=${hole} /></${Section}>
     <${Section} title=${hole.holeNumber}><dl>
       <dt>Activity</dt><dd>${hole.activityName}</dd><dt>Status</dt><dd>${STATUS[hole.status]}</dd><dt>State</dt><dd>${STATE[hole.state]}</dd>
       <dt>Created By</dt><dd>${hole.createdBy}</dd><dt>Created On</dt><dd>${fmtDateTime(hole.createdOn)}</dd>

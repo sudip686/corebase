@@ -196,3 +196,5 @@ table.grid td.menu, table.grid th.menu { width: 40px; text-align: right; }
 .login .brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; padding: 24px 20px 4px; }
 .notice { background: var(--c-warning-bg); border: 1px solid #F6D19A; padding: 8px 12px; border-radius: var(--radius); font-size: 13px; }
 .errbox { background: var(--c-error-bg); color: var(--c-error); padding: 8px 12px; border-radius: var(--radius); font-size: 13px; }
+.mapbox { height: 180px; border-radius: var(--radius); border: 1px solid var(--c-border); }
+.mapbox.big { height: 320px; }

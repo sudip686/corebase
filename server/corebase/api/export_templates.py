@@ -54,8 +54,8 @@ def _clean(d: dict, project_id: str) -> dict:
     if "dateFormat" in d:
         out["date_format"] = d["dateFormat"] if d["dateFormat"] in ("iso", "mdy", "dmy") else "iso"
     if "files" in d:
-        valid = {"header"}
-        cols: dict[str, set] = {"header": set()}
+        valid = {"header", "coordinates"}
+        cols: dict[str, set] = {"header": set(), "coordinates": set()}
         for pa in g.db.all("SELECT activity_id FROM project_activities WHERE project_id = ?", [project_id]):
             b = activity_bundle(g.db, pa["activity_id"])
             cols["header"] |= {f["id"] for f in b["header"]["fields"]}

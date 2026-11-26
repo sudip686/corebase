@@ -84,6 +84,11 @@ CREATE TABLE IF NOT EXISTS export_templates (
   shared INTEGER NOT NULL DEFAULT 1, quoting TEXT NOT NULL DEFAULT 'minimal', date_format TEXT NOT NULL DEFAULT 'iso',
   include_files INTEGER NOT NULL DEFAULT 0, files TEXT NOT NULL DEFAULT '[]', created_by TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS grids (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, code TEXT, proj4 TEXT, geographic INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS hole_coordinates (
+  hole_id TEXT PRIMARY KEY, grid_id TEXT, x TEXT, y TEXT, z TEXT, updated_by TEXT, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY, author_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT,
   project_id TEXT, hole_id TEXT, visibility TEXT NOT NULL DEFAULT 'everyone',
