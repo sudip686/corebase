@@ -8,6 +8,7 @@ import { EventsPage } from "./pages/events.js";
 import { ReportingPage, AccountPage, NotFound } from "./pages/misc.js";
 import { ExportTemplatesPage } from "./pages/templates.js";
 import { StriplogPage } from "./pages/striplog.js";
+import { DispatchPage, QaqcChart } from "./pages/sampling.js";
 import { SettingsRouter } from "./pages/settings.js";
 
 const NAV = [
@@ -78,9 +79,11 @@ function route(path, query, user) {
   let m;
   if (path === "/home" || path === "/") return html`<${HomePage} user=${user} />`;
   if (path === "/projects") return html`<${ProjectsPage} user=${user} />`;
-  if ((m = path.match(/^\/projects\/([^/]+)(\/drillhole)?$/))) return html`<${DrillHolesPage} key=${m[1]} projectId=${m[1]} user=${user} />`;
+  if ((m = path.match(/^\/projects\/([^/]+)(\/drillhole)?$/))) return html`<${DrillHolesPage} key=${m[1]} projectId=${m[1]} tab=${query.tab || "holes"} user=${user} />`;
   if ((m = path.match(/^\/holes\/([^/]+)\/striplog$/))) return html`<${StriplogPage} key=${m[1]} holeId=${m[1]} />`;
   if ((m = path.match(/^\/holes\/([^/]+)$/))) return html`<${HolePage} key=${m[1]} holeId=${m[1]} sheet=${query.sheet || "header"} user=${user} />`;
+  if ((m = path.match(/^\/dispatches\/([^/]+)$/))) return html`<${DispatchPage} key=${m[1]} id=${m[1]} tab=${query.tab || "samples"} user=${user} />`;
+  if ((m = path.match(/^\/reporting\/qaqc\/([^/]+)$/))) return html`<${QaqcChart} key=${m[1]} chart=${m[1]} />`;
   if (path === "/events") return html`<${EventsPage} tab=${query.tab || "events"} user=${user} />`;
   if (path.startsWith("/data")) return html`<${ExportTemplatesPage} path=${path} />`;
   if (path.startsWith("/reporting")) return html`<${ReportingPage} tab=${query.tab || "qaqc"} />`;

@@ -2,6 +2,7 @@
 import { html, useState, useEffect, useRef, useCallback, api, useLoad, Loading, ErrorBox, Icon, PageHead, Panel, Section, Menu, Modal, Field,
   TypedDelete, navigate, toast, toastError, STATUS, STATE, fileUrl } from "../lib.js";
 import { CoordinatesForm } from "./coords.js";
+import { AssaySheet } from "./sampling.js";
 import { ChangeState, RenameHole, ExportOptions, exportHoles, HoleProperties, CloneHole } from "./drillholes.js";
 
 const issueFor = (issues, fid) => (issues || []).filter((i) => i.field === fid);
@@ -284,7 +285,7 @@ function TableView({ hole, table, editable, reason, panel }) {
 // ------------------------------------------------------------------ page
 function SheetSwitcher({ hole, sheet, tables }) {
   const [open, setOpen] = useState(false); const [q, setQ] = useState("");
-  const items = [{ id: "header", name: "Header" }, { id: "coordinates", name: "Coordinates" }, ...tables.map((t) => ({ id: t.id, name: t.name, badge: t.special_type !== "none" ? t.special_type.toUpperCase() : "" }))];
+  const items = [{ id: "header", name: "Header" }, { id: "coordinates", name: "Coordinates" }, ...tables.map((t) => ({ id: t.id, name: t.name, badge: t.special_type !== "none" ? t.special_type.toUpperCase() : "" })), { id: "assays", name: "Assay Results" }];
   const cur = items.find((i) => i.id === sheet) || items[0];
   return html`<span class="menu-wrap"><button class="btn text" style="font-size:20px;font-weight:600;color:var(--c-text);padding:0 4px" onClick=${() => setOpen(!open)}>
     ${hole.holeNumber} / ${cur.name}<${Icon} name="chevd" /></button>
@@ -311,7 +312,7 @@ export function HolePage({ holeId, sheet }) {
   return html`<div class="page"><div class="page-body">
     <${PageHead} crumbs=${[{ label: "Projects", href: "/projects" }, { label: hole.projectName, href: `/projects/${hole.projectId}/drillhole` }, { label: "Drill Holes", href: `/projects/${hole.projectId}/drillhole` },
       { label: hole.activityName }, { label: hole.holeNumber }]}
-      title=${html`<${SheetSwitcher} hole=${hole} sheet=${table ? table.id : sheet === "coordinates" ? "coordinates" : "header"} tables=${tables} />
+      title=${html`<${SheetSwitcher} hole=${hole} sheet=${table ? table.id : ["coordinates", "assays"].includes(sheet) ? sheet : "header"} tables=${tables} />
         ${hole.state !== "active" && html`<span class=${"badge " + hole.state}>${hole.state.toUpperCase()}</span>`}
         <${Menu} left items=${[{ label: "Edit Name", icon: "edit", disabled: !canWrite || !active, onClick: () => setModal("rename") },
           { label: "Change State", icon: "state", disabled: !canWrite, onClick: () => setModal("state") },
@@ -330,10 +331,10 @@ export function HolePage({ holeId, sheet }) {
     ${table ? html`<${TableView} key=${table.id} hole=${hole} table=${table} editable=${tableEditable} reason=${reason} panel=${panel} />`
       : html`<div class="page" style="gap:0"><div style="flex:1;min-width:0">
           ${!headerEditable && reason && !reason.startsWith("Set the Status") && html`<div class="notice" style="margin-bottom:8px">${reason}</div>`}
-          ${sheet === "coordinates" ? html`<${CoordinatesForm} key=${hole.id} hole=${hole} editable=${headerEditable} onSaved=${(c) => ld.setData((h) => ({ ...h, coordinates: c }))} />`
+          ${sheet === "assays" ? html`<${AssaySheet} hole=${hole} />` : sheet === "coordinates" ? html`<${CoordinatesForm} key=${hole.id} hole=${hole} editable=${headerEditable} onSaved=${(c) => ld.setData((h) => ({ ...h, coordinates: c }))} />`
             : html`<${HeaderForm} hole=${hole} setHole=${setHole} editable=${headerEditable} />`}</div>
         <${Panel} open=${panel}><${HoleProperties} hole=${hole} project=${project} />
-          <${Section} title="Tables"><a href=${`#/holes/${hole.id}?sheet=header`}>Header</a><a href=${`#/holes/${hole.id}?sheet=coordinates`}>Coordinates</a>${tables.map((t) => html`<a href=${`#/holes/${hole.id}?sheet=${t.id}`}>${t.name}</a>`)}</${Section}></${Panel}></div>`}
+          <${Section} title="Tables"><a href=${`#/holes/${hole.id}?sheet=header`}>Header</a><a href=${`#/holes/${hole.id}?sheet=coordinates`}>Coordinates</a>${tables.map((t) => html`<a href=${`#/holes/${hole.id}?sheet=${t.id}`}>${t.name}</a>`)}<a href=${`#/holes/${hole.id}?sheet=assays`}>Assay Results</a></${Section}></${Panel}></div>`}
   </div>
   ${modal === "clone" && html`<${CloneHole} hole=${hole} tables=${tables} onClose=${() => setModal(null)} onDone=${(h) => navigate(`/holes/${h.id}`)} />`}
   ${modal === "rename" && html`<${RenameHole} hole=${hole} onClose=${() => setModal(null)} onDone=${() => ld.reload()} />`}

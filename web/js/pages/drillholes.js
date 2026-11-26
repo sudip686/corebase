@@ -1,5 +1,6 @@
 // SCR-04 Drill Holes register: filters, New, Import, bulk Export / Change State, row menu, properties.
 import { MapView } from "./coords.js";
+import { DispatchList } from "./sampling.js";
 import { html, useState, useEffect, useRef, api, useLoad, Loading, ErrorBox, Icon, Pager, Search, PageHead, Panel, Section, Menu, Modal, Field,
   TypedDelete, Empty, fmtDate, fmtDateTime, navigate, toast, toastError, STATUS, STATE, fileUrl, useSort, sortBy } from "../lib.js";
 
@@ -172,7 +173,7 @@ export function HoleProperties({ hole, project }) {
       ${ev && !ev.items.length && html`<div class="muted">No events.</div>`}</${Section}>`;
 }
 
-export function DrillHolesPage({ projectId, user }) {
+export function DrillHolesPage({ projectId, user, tab = "holes" }) {
   const proj = useLoad(() => api.get(`/projects/${projectId}`), [projectId]);
   const [q, setQ] = useState(""); const [qd, setQd] = useState(""); const [page, setPage] = useState(1); const [size, setSize] = useState(20);
   const [filters, setFilters] = useState({ activityId: "", states: ["active", "locked"] });
@@ -197,8 +198,9 @@ export function DrillHolesPage({ projectId, user }) {
     { label: "Delete", icon: "trash", disabled: !canEdit || h.state === "locked", onClick: () => setModal({ type: "delete", hole: h }) }];
   return html`<div class="page"><div class="page-body">
     <${PageHead} crumbs=${[{ label: "Projects", href: "/projects" }, { label: project.name, href: `/projects/${projectId}/drillhole` }, { label: "Drill Holes" }]}
-      title=${project.name} tabs=${[{ label: "Drill Holes", href: `/projects/${projectId}/drillhole`, active: true }, { label: "Sample Dispatch", href: `/projects/${projectId}/drillhole?tab=dispatch` }]}
+      title=${project.name} tabs=${[{ label: "Drill Holes", href: `/projects/${projectId}/drillhole`, active: tab !== "dispatch" }, { label: "Sample Dispatch", href: `/projects/${projectId}/drillhole?tab=dispatch`, active: tab === "dispatch" }]}
       right=${html`<button class="iconbtn" aria-label="Toggle properties" onClick=${() => setPanel(!panel)}><${Icon} name=${panel ? "chevr" : "chevl"} /></button>`} />
+    ${tab === "dispatch" ? html`<${DispatchList} projectId=${projectId} />` : html`
     <div class="toolbar"><${Pager} page=${page} size=${size} total=${total} onPage=${setPage} onSize=${(s) => { setSize(s); setPage(1); }} />
       ${sel.length > 0 && html`<span class="small muted">${sel.length}/${total} Drill Holes Selected</span>`}
       <span class="spacer"></span><${Search} value=${q} onInput=${setQ} /><${FilterPopover} project=${project} filters=${filters} onApply=${(f) => { setFilters(f); setPage(1); }} />
@@ -223,6 +225,7 @@ export function DrillHolesPage({ projectId, user }) {
           <td><span class="progress" title=${h.progress + "%"}><i style=${`width:${h.progress}%`} /></span></td>
           <td><span class=${"status " + h.status}>${STATUS[h.status]}</span></td><td>${fmtDate(h.createdOn)}</td><td>${fmtDate(h.modifiedOn)}</td>
           <td class="menu"><${Menu} items=${rowMenu(h)} /></td></tr>`)}</tbody></table>`}</div>
+    `}
   </div>
   <${Panel} open=${panel}><${HoleProperties} hole=${focusHole} project=${project} /></${Panel}>
   ${modal?.type === "new" && html`<${CreateHole} project=${project} onClose=${() => setModal(null)} />`}

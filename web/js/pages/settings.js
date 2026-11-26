@@ -1,4 +1,5 @@
 // SCR-50 Site Settings + library collections and builders (Lists, Tables, Headers, Activities, Projects, Users).
+import { SamplingSettings } from "./sampling.js";
 import { html, useState, useEffect, api, useLoad, Loading, ErrorBox, Icon, PageHead, Empty, Menu, Modal, Field, Search, Section, Panel,
   TypedDelete, fmtDate, navigate, toast, toastError, useSort, sortBy } from "../lib.js";
 
@@ -22,7 +23,7 @@ function Cards() {
   return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Site Settings" }]} title="Site Settings" />
     <div class="cards6">
       ${card("Logging", "Configure lists, tables, fields and headers used to log drill holes.", [["Lists", "/configuration/lists"], ["Tables", "/configuration/tables"], ["Fields", "/configuration/fields"], ["Headers", "/configuration/headers"]])}
-      ${card("Sampling", "Configure sample lists, dispatch fields and analysis workflows.", [["Sample Lists"], ["Dispatch Fields"], ["Dispatch Headers"], ["Analysis Workflows"]])}
+      ${card("Sampling", "Configure sample lists, dispatch fields and analysis workflows.", [["Sample Lists", "/configuration/sampling?tab=analytes"], ["Lab Services", "/configuration/sampling?tab=services"], ["Reference Material", "/configuration/sampling?tab=crms"], ["Analysis Workflows", "/configuration/sampling?tab=workflows"]])}
       ${card("Validations and Workflows", "Custom validation rules and workflows.", [["Validations"]], true)}
       ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups"], ["Projects", "/configuration/projects"], ["Grids", "/configuration/grids"]])}
       ${card("Integrations", "Connect CoreBase to other systems.", [["API (planned)"]])}
@@ -288,10 +289,11 @@ function UserEditor({ id }) {
 
 const EDITORS = { lists: ListEditor, tables: TableEditor, headers: HeaderEditor, activities: ActivityEditor, projects: ProjectEditor, users: UserEditor };
 
-export function SettingsRouter({ path }) {
+export function SettingsRouter({ path, query = {} }) {
   const parts = path.split("/").filter(Boolean); // configuration, kind, id
   const kind = parts[1], id = parts[2];
   if (!kind) return html`<${Cards} />`;
+  if (kind === "sampling") return html`<${SamplingSettings} tab=${query.tab || "analytes"} />`;
   if (!KINDS[kind]) return html`<div class="page-body"><${Empty} icon="alert" title="Page not found" /></div>`;
   if (id && EDITORS[kind]) { const E = EDITORS[kind]; return html`<${E} key=${kind + id} id=${id} />`; }
   return html`<${Collection} key=${kind} kind=${kind} />`;

@@ -26,6 +26,8 @@ def seed(db: Session, cfg: dict) -> None:
     if not db.one("SELECT id FROM grids LIMIT 1"):
         for name, code, proj4, geo in GRIDS:
             db.insert("grids", {"id": new_id(), "name": name, "code": code, "proj4": proj4, "geographic": geo, "created_at": now()})
+    if cfg.get("DEMO_DATA") and not db.one("SELECT id FROM analytes LIMIT 1"):
+        seed_sampling(db)
     if cfg.get("DEMO_DATA") and not db.one("SELECT id FROM activities LIMIT 1"):
         seed_demo(db)
         log.info("Seeded demo configuration")
@@ -81,8 +83,13 @@ def seed_demo(db: Session) -> None:
                              "special_type": "lithology", "allow_gaps": 0, "allow_overlaps": 0,
                              "allow_duplicates": 0, "overlap_policy": "error", "columns": dumps(litho_cols),
                              "created_at": t, "updated_at": t})
+    stype = _list(db, "Sample Types", "Sampling", [("ORIG", "Original", ""), ("FDUP", "Field duplicate", ""),
+                                                   ("STD", "Standard (CRM)", ""), ("BLK", "Blank", "")])
     samp_cols = [
         {"id": new_id(), "name": "Sample Number", "type": "text", "required": True},
+        {"id": new_id(), "name": "Sample Type", "type": "list", "list_id": stype},
+        {"id": new_id(), "name": "CRM Code", "type": "text"},
+        {"id": new_id(), "name": "Parent Sample", "type": "text"},
         {"id": new_id(), "name": "Sample Weight", "type": "numeric", "min": 0},
         {"id": new_id(), "name": "Bag Number", "type": "text"},
     ]
@@ -114,3 +121,23 @@ def seed_demo(db: Session) -> None:
     db.insert("projects", {"id": pid, "name": "Demo Project", "description": "Sample project created on first start",
                            "location": "", "created_by": None, "created_at": t, "updated_at": t})
     db.insert("project_activities", {"project_id": pid, "activity_id": aid})
+
+
+def seed_sampling(db: Session) -> None:
+    t = now()
+    au, cu = new_id(), new_id()
+    db.insert("analytes", {"id": au, "code": "Au", "name": "Gold", "unit": "ppm", "lower_dl": "0.005", "upper_dl": "100", "created_at": t})
+    db.insert("analytes", {"id": cu, "code": "Cu", "name": "Copper", "unit": "ppm", "lower_dl": "1", "upper_dl": "10000", "created_at": t})
+    prep, fa, icp = new_id(), new_id(), new_id()
+    db.insert("lab_services", {"id": prep, "code": "PREP-31", "laboratory": "Demo Lab", "service_type": "prep",
+                               "description": "Crush 70% <2mm, pulverise 85% <75um", "analyte_ids": "[]", "created_at": t})
+    db.insert("lab_services", {"id": fa, "code": "Au-AA24", "laboratory": "Demo Lab", "service_type": "analysis",
+                               "description": "Fire assay, AAS finish, 50 g", "analyte_ids": dumps([au]), "created_at": t})
+    db.insert("lab_services", {"id": icp, "code": "ME-ICP41", "laboratory": "Demo Lab", "service_type": "analysis",
+                               "description": "Aqua regia ICP-AES", "analyte_ids": dumps([cu]), "created_at": t})
+    db.insert("crms", {"id": new_id(), "code": "OREAS-500", "kind": "standard", "supplier": "Demo CRM supplier",
+                       "certified": dumps({au: {"expected": "1.0", "sd": "0.05"}, cu: {"expected": "500", "sd": "20"}}), "created_at": t})
+    db.insert("crms", {"id": new_id(), "code": "BLANK-1", "kind": "blank", "supplier": "Demo CRM supplier",
+                       "certified": "{}", "created_at": t})
+    db.insert("workflows", {"id": new_id(), "name": "Demo Gold + Copper", "description": "Prep, fire assay Au, ICP Cu",
+                            "service_ids": dumps([prep, fa, icp]), "created_at": t, "updated_at": t})

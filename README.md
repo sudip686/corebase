@@ -15,12 +15,15 @@ CoreBase is a web app for logging drill holes: configurable headers and interval
 | Tables | AG Grid: blank last row, From prefilled from previous To, Thickness, red error cells with messages (`To must be greater than From.`, `Overlap 5 - 10 is not allowed.`, `Gap 5 - 7 is not allowed.`), ‹ › error navigation, show-only-errors, Create Rows, Jump to Depth, Copy Rows, right-click menu (Delete Selected Row(s), Merge, Split Row, Insert Row Above/Below), download CSV |
 | Coordinates | Coordinates sheet per hole (Grid, Easting/Northing or Longitude/Latitude, Elevation) with checks, Map View in properties (OpenStreetMap + proj4), Grids in Site Settings; coordinates import (auto-detected), export and clone |
 | Survey & striplog | Downhole Survey depth table (Dip, Azimuth, Method; duplicate-depth rule), minimum-curvature trace API, Striplog page: per-activity columns (Show values / Show colours), legend, depth ruler, scale, export as PDF (page size, orientation) or PNG |
+| Sampling | Site Settings → Sampling: analytes & units (detection limits), lab services, reference material (standards with certified value ± SD, blanks), analysis workflows. Samples table with Sample Type / CRM Code / Parent Sample; sample numbers unique per project |
+| Sample Dispatch | Project tab: create a draft from undispatched samples, Dispatch, submittal CSV, import lab certificate CSV (versioned; `<x` = x/2, IS/NSS = no value; unknown sample IDs reported), automatic QAQC status (standards ±2/±3 SD, blanks ≤5×/10× LDL, field duplicates ≤20/30 % RD), change status with reason, Release (failed results held) → Assay Results sheet on the hole |
+| Reporting | QAQC charts: Z-Score, Standard Control, Duplicate Scatterplot, Blank Control (filter by project, analyte, CRM) |
 | Events | Events list, Jobs list with download/log, Posts with replies, Visible By and Link to Object |
 | Site Settings | Fields library (every field/column and where it's used), Lists (values, colours, active), Tables (type, gaps/overlaps/duplicates, overlap policy, columns), Headers (fields), Activities (header + tables, prefix), Projects (activities, members editor/read-only), Users (admin, reviewer, active, reset password) |
 | Export Templates | Named per-project templates: choose files (header/tables), columns and order, quoting, date format (YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY), include files, shared/private; pick one in Export Options |
 | Jobs | Import has a mapping step (file → header/table/skip, HoleID/From/To columns, column → field), duplicate-hole check, update-or-stop policy, and is all-or-nothing with a downloadable error log; export ZIP (one CSV per header/table, CRLF, quoting option, date format), links expire after 3 days |
 
-Not yet built: validation formulas, sampling/dispatch, QAQC charts, custom reports.
+Not yet built: validation formulas, dispatch headers/fields, custom reports.
 
 ## Deploy to Render (about 5 minutes)
 
@@ -72,7 +75,7 @@ CSV import layout: a header file has `HoleID` plus header field names; an interv
 
 ```bash
 make test     # backend tests (pytest, SQLite)
-make check    # frontend: JS syntax + htm template tag balance
+make check    # frontend: JS syntax, htm template tag balance, imports
 ```
 
 - API: Flask blueprints in `server/corebase/api/`; business rules in `server/corebase/domain/validation.py` (pure, unit-tested).

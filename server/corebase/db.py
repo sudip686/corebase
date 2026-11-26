@@ -91,6 +91,34 @@ CREATE TABLE IF NOT EXISTS hole_coordinates (
   hole_id TEXT PRIMARY KEY, grid_id TEXT, x TEXT, y TEXT, z TEXT, updated_by TEXT, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS striplog_layouts (
   activity_id TEXT PRIMARY KEY, layout TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS analytes (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT, unit TEXT NOT NULL, lower_dl TEXT, upper_dl TEXT,
+  created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lab_services (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, laboratory TEXT, service_type TEXT NOT NULL,
+  description TEXT, analyte_ids TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS crms (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, supplier TEXT,
+  certified TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS workflows (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT, service_ids TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dispatches (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, number TEXT NOT NULL, workflow_id TEXT NOT NULL,
+  laboratory TEXT, notes TEXT, status TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL,
+  dispatched_at TEXT, released_at TEXT);
+CREATE TABLE IF NOT EXISTS dispatch_samples (
+  id TEXT PRIMARY KEY, dispatch_id TEXT NOT NULL, sample_id TEXT NOT NULL, hole_id TEXT, row_id TEXT,
+  depth_from TEXT, depth_to TEXT, sample_type TEXT, crm_code TEXT, parent_sample TEXT);
+CREATE INDEX IF NOT EXISTS ix_dsamples ON dispatch_samples (dispatch_id);
+CREATE TABLE IF NOT EXISTS certificates (
+  id TEXT PRIMARY KEY, dispatch_id TEXT NOT NULL, version INTEGER NOT NULL, filename TEXT, file_id TEXT,
+  created_by TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS results (
+  id TEXT PRIMARY KEY, dispatch_id TEXT NOT NULL, certificate_id TEXT NOT NULL, sample_id TEXT NOT NULL,
+  analyte_id TEXT NOT NULL, raw TEXT, value TEXT, status TEXT NOT NULL, reason TEXT, current INTEGER NOT NULL DEFAULT 1,
+  released INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS ix_results_dispatch ON results (dispatch_id);
 CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY, author_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT,
   project_id TEXT, hole_id TEXT, visibility TEXT NOT NULL DEFAULT 'everyone',

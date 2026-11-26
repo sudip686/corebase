@@ -99,6 +99,8 @@ def batch(hid: str, tid: str):
                                        "created_by": g.user["id"], "created_at": t,
                                        "updated_by": g.user["id"], "updated_at": t})
         touched.append(rid)
+    if table["special_type"] == "samples" and touched:
+        _check_sample_ids(hole, table, touched)
     if table["overlap_policy"] == "reject" and touched:
         rows = rows_for(g.db, hid, tid)
         issues = V.validate_rows(table, [V.RowIn(r["id"], r["depth_from"], r["depth_to"], loads(r["vals"], {}))
@@ -246,3 +248,22 @@ def copy_rows(hid: str, tid: str):
     out = table_state(g.db, hid, table)
     out["copied"] = n
     return jsonify(out)
+
+
+def _check_sample_ids(hole: dict, table: dict, touched: list[str]) -> None:
+    """Sample numbers are unique within a project (E12-S02): block duplicates."""
+    from .sampling import _sample_columns, project_samples
+    col = _sample_columns(table)["id"]
+    if not col:
+        return
+    mine = {r["id"]: str(loads(r["vals"], {}).get(col) or "").strip() for r in rows_for(g.db, hole["id"], table["id"])}
+    counts: dict[str, list] = {}
+    for s in project_samples(hole["project_id"]):
+        counts.setdefault(s["sampleId"], []).append(s)
+    for rid in touched:
+        sid = mine.get(rid)
+        if sid and len(counts.get(sid, [])) > 1:
+            other = next(s for s in counts[sid] if s["rowId"] != rid)
+            raise ApiError(422, "DUPLICATE_SAMPLE", f"Sample number {sid} is already used in {other['holeNumber']}.",
+                           errors=[{"rowId": rid, "field": col, "code": "DUPLICATE_SAMPLE",
+                                    "message": f"Sample number {sid} is already used in {other['holeNumber']}."}])

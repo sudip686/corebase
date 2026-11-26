@@ -1,5 +1,5 @@
 // Export Templates (empty, M1), Reporting (placeholders, M3), Account, Not found.
-import { html, useState, api, Icon, PageHead, Empty, Field, Pager, Search, toast, toastError } from "../lib.js";
+import { html, useState, api, Icon, PageHead, Empty, Field, toast, toastError, navigate } from "../lib.js";
 
 const CHARTS = { Accuracy: ["Z-Score", "Standard Control"], Precision: ["Duplicate Scatterplot"], Contamination: ["Blank Control"] };
 export function ReportingPage({ tab }) {
@@ -7,7 +7,7 @@ export function ReportingPage({ tab }) {
     tabs=${[{ label: "QAQC Charts", href: "/reporting?tab=qaqc", active: tab !== "custom" }, { label: "Custom Reports", href: "/reporting?tab=custom", active: tab === "custom" }]} />
     ${tab === "custom" ? html`<div class="card"><${Empty} icon="chart" title="No Custom Reports Yet." text="Custom reports are planned for M3." /></div>`
       : Object.entries(CHARTS).map(([g, items]) => html`<div><div class="section-title">${g}</div><div class="tiles">${items.map((n) => html`
-        <div class="tile" onClick=${() => toast(`${n} charts arrive with sample tracking (M3).`)}><div class="thumb"><${Icon} name="chart" size="36" /></div><div class="nm">${n}</div></div>`)}</div></div>`)}</div>`;
+        <div class="tile" onClick=${() => navigate("/reporting/qaqc/" + n.toLowerCase().replace(/ /g, "-"))}><div class="thumb"><${Icon} name="chart" size="36" /></div><div class="nm">${n}</div></div>`)}</div></div>`)}</div>`;
 }
 
 export function AccountPage({ user }) {
