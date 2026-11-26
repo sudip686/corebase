@@ -182,6 +182,22 @@ def validate_rows(table: dict, rows: list[RowIn], list_values: dict[str, set[str
         for col in table.get("columns", []):
             iss += validate_value(col, (r.vals or {}).get(col["id"]), list_values)
 
+    if table.get("rule_type") == "depth" and not table.get("allow_duplicates"):
+        seen_d: dict = {}
+        for r in rows:
+            try:
+                f = to_decimal(r.depth_from)
+            except ValueError:
+                continue
+            if f is None:
+                continue
+            if f in seen_d:
+                msg = f"Duplicate depth {fmt(f)} is not allowed."
+                for x in (r, seen_d[f]):
+                    if not any(i.code == "DUPLICATE" for i in res[x.id]):
+                        res[x.id].append(Issue("from", "DUPLICATE", msg, ERROR, "BR-INT-05"))
+            else:
+                seen_d[f] = r
     if not interval or not parsed:
         return res
 

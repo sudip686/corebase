@@ -89,6 +89,8 @@ CREATE TABLE IF NOT EXISTS grids (
   created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hole_coordinates (
   hole_id TEXT PRIMARY KEY, grid_id TEXT, x TEXT, y TEXT, z TEXT, updated_by TEXT, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS striplog_layouts (
+  activity_id TEXT PRIMARY KEY, layout TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY, author_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT,
   project_id TEXT, hole_id TEXT, visibility TEXT NOT NULL DEFAULT 'everyone',

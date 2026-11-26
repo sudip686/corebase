@@ -117,3 +117,37 @@ def put_coords(hid: str):
         raise ApiError(422, "INVALID", "Unknown grid.")
     save_coords(g.db, g.user, hid, gr["id"] if gr else None, d.get("x"), d.get("y"), d.get("z"))
     return jsonify(coordinates=coords_of(g.db, hid), issues=check_coords(gr, d.get("x"), d.get("y"), d.get("z")))
+
+
+@bp.get("/holes/<hid>/trace")
+@login_required
+def trace(hid: str):
+    """3D trace from collar + Survey table (minimum curvature)."""
+    from ..domain.desurvey import Station, desurvey
+    from ..services import activity_bundle, rows_for
+    from ..db import loads
+    hole, _ = require_hole(hid)
+    b = activity_bundle(g.db, hole["activity_id"])
+    co = coords_of(g.db, hid)
+    stations, max_depth = [], 0.0
+    survey = next((t for t in b["tables"] if t["special_type"] == "survey"), None)
+    for t in b["tables"]:
+        for r in rows_for(g.db, hid, t["id"]):
+            for v in (r["depth_from"], r["depth_to"]):
+                try:
+                    max_depth = max(max_depth, float(v))
+                except (TypeError, ValueError):
+                    pass
+    if survey:
+        dip_c = next((c for c in survey["columns"] if c["name"].lower() == "dip"), None)
+        az_c = next((c for c in survey["columns"] if c["name"].lower().startswith("azi")), None)
+        for r in rows_for(g.db, hid, survey["id"]):
+            vals = loads(r["vals"], {})
+            try:
+                stations.append(Station(float(r["depth_from"]), float(vals[dip_c["id"]]), float(vals[az_c["id"]])))
+            except (TypeError, ValueError, KeyError):
+                continue
+    collar = (float(co["x"]), float(co["y"]), float(co["z"] or 0)) if co and co["x"] and co["y"] and not co["grid"]["geographic"] else (0.0, 0.0, 0.0)
+    pts = desurvey(collar, stations, max_depth or None, bool(b["activity"]["negative_dip_down"]))
+    return jsonify(projected=bool(co and not co["grid"]["geographic"]), stations=len(stations),
+                   points=[{"depth": round(d, 3), "x": round(x, 3), "y": round(y, 3), "z": round(z, 3)} for d, x, y, z in pts])

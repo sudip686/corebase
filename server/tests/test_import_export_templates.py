@@ -88,4 +88,4 @@ def test_fields_library(api):
 def test_project_schema(api):
     proj, aid = demo(api)
     acts = api.get(f"/api/projects/{proj['id']}/schema").json["activities"]
-    assert acts[0]["activity"]["id"] == aid and len(acts[0]["tables"]) == 2
+    assert acts[0]["activity"]["id"] == aid and len(acts[0]["tables"]) == 3

@@ -7,6 +7,7 @@ import { HolePage } from "./pages/hole.js";
 import { EventsPage } from "./pages/events.js";
 import { ReportingPage, AccountPage, NotFound } from "./pages/misc.js";
 import { ExportTemplatesPage } from "./pages/templates.js";
+import { StriplogPage } from "./pages/striplog.js";
 import { SettingsRouter } from "./pages/settings.js";
 
 const NAV = [
@@ -78,6 +79,7 @@ function route(path, query, user) {
   if (path === "/home" || path === "/") return html`<${HomePage} user=${user} />`;
   if (path === "/projects") return html`<${ProjectsPage} user=${user} />`;
   if ((m = path.match(/^\/projects\/([^/]+)(\/drillhole)?$/))) return html`<${DrillHolesPage} key=${m[1]} projectId=${m[1]} user=${user} />`;
+  if ((m = path.match(/^\/holes\/([^/]+)\/striplog$/))) return html`<${StriplogPage} key=${m[1]} holeId=${m[1]} />`;
   if ((m = path.match(/^\/holes\/([^/]+)$/))) return html`<${HolePage} key=${m[1]} holeId=${m[1]} sheet=${query.sheet || "header"} user=${user} />`;
   if (path === "/events") return html`<${EventsPage} tab=${query.tab || "events"} user=${user} />`;
   if (path.startsWith("/data")) return html`<${ExportTemplatesPage} path=${path} />`;

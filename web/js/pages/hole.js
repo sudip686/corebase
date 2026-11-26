@@ -321,7 +321,7 @@ export function HolePage({ holeId, sheet }) {
       right=${html`<div class="row" style="margin-left:auto">
         ${!active || !canWrite ? html`<span class="iconbtn" title="Read only"><${Icon} name="eye" /></span>`
           : html`<button class=${"iconbtn" + (editMode ? " on" : "")} title="Edit mode" aria-pressed=${editMode} onClick=${() => setEditMode(!editMode)}><${Icon} name="edit" /></button>`}
-        <button class="iconbtn" title="Open Striplog (planned M4)" disabled><${Icon} name="striplog" /></button>
+        <button class="iconbtn" title="Open Striplog" aria-label="Open Striplog" onClick=${() => navigate(`/holes/${hole.id}/striplog`)}><${Icon} name="striplog" /></button>
         <${Menu} items=${[{ label: "New", onClick: () => setStatus("new"), disabled: hole.status === "new" },
           { label: "In Progress", onClick: () => setStatus("in_progress"), disabled: hole.status === "in_progress" || !headerOk,
             title: headerOk ? "" : "Complete the required header fields first" }]}

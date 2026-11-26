@@ -92,11 +92,24 @@ def seed_demo(db: Session) -> None:
                              "special_type": "samples", "allow_gaps": 1, "allow_overlaps": 0,
                              "allow_duplicates": 0, "overlap_policy": "error", "columns": dumps(samp_cols),
                              "created_at": t, "updated_at": t})
+    method = _list(db, "Demo Survey Method", "Survey", [("GYRO", "Gyroscope", ""), ("SS", "Single shot", ""),
+                                                         ("MS", "Multishot", ""), ("PLAN", "Planned", "")])
+    surv_cols = [
+        {"id": new_id(), "name": "Dip", "type": "numeric", "min": -90, "max": 90, "required": True},
+        {"id": new_id(), "name": "Azimuth", "type": "numeric", "min": 0, "max": 360, "required": True},
+        {"id": new_id(), "name": "Survey Method", "type": "list", "list_id": method},
+    ]
+    survey = new_id()
+    db.insert("table_defs", {"id": survey, "name": "Downhole Survey", "label": "Downhole Survey",
+                             "category": "Survey", "description": "", "rule_type": "depth",
+                             "special_type": "survey", "allow_gaps": 1, "allow_overlaps": 0,
+                             "allow_duplicates": 0, "overlap_policy": "error", "columns": dumps(surv_cols),
+                             "created_at": t, "updated_at": t})
     aid = new_id()
     db.insert("activities", {"id": aid, "name": "Demo Drilling Program", "category": "Exploration",
                              "description": "", "type": "drillhole", "target_depth": "", "header_id": hid,
-                             "table_ids": dumps([litho, samples]), "auto_increment": 1, "prefix": "MX",
-                             "next_number": 0, "negative_dip_down": 0, "created_at": t, "updated_at": t})
+                             "table_ids": dumps([litho, samples, survey]), "auto_increment": 1, "prefix": "MX",
+                             "next_number": 0, "negative_dip_down": 1, "created_at": t, "updated_at": t})
     pid = new_id()
     db.insert("projects", {"id": pid, "name": "Demo Project", "description": "Sample project created on first start",
                            "location": "", "created_by": None, "created_at": t, "updated_at": t})
