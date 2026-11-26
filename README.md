@@ -76,6 +76,7 @@ CSV import layout: a header file has `HoleID` plus header field names; an interv
 ```bash
 make test     # backend tests (pytest, SQLite)
 make check    # frontend: JS syntax, htm template tag balance, imports
+make smoke    # headless render of every screen and main dialogs against a temporary server
 ```
 
 - API: Flask blueprints in `server/corebase/api/`; business rules in `server/corebase/domain/validation.py` (pure, unit-tested).

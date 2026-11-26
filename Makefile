@@ -1,4 +1,4 @@
-.PHONY: install dev test check docker
+.PHONY: install dev test check docker smoke
 install:            ## install Python deps
 	pip install -r server/requirements-dev.txt
 dev:                ## run locally on http://localhost:8000 with SQLite
@@ -9,3 +9,7 @@ check:              ## frontend syntax + template checks
 	node tools/check-web.mjs web/js/*.js web/js/pages/*.js && node tools/check-imports.mjs web/js/*.js web/js/pages/*.js
 docker:             ## production-like stack with Postgres
 	docker compose up --build
+smoke:              ## headless render test of every screen against a temporary server
+	rm -rf /tmp/cb-smoke-db && mkdir -p /tmp/cb-smoke-db
+	cd server && (DATABASE_URL=sqlite:////tmp/cb-smoke-db/s.db ADMIN_EMAIL=smoke@corebase.local ADMIN_PASSWORD=Smoke123! SECRET_KEY=smoke-secret-key-0123456789abcdef python -c "from wsgi import app; app.run(port=8099, threaded=True)" & echo $$! > /tmp/cb-smoke-db/pid) && sleep 3
+	node tools/smoke/run.mjs http://127.0.0.1:8099 smoke@corebase.local Smoke123!; rc=$$?; kill `cat /tmp/cb-smoke-db/pid`; exit $$rc

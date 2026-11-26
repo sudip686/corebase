@@ -14,4 +14,5 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - run: node tools/check-web.mjs web/js/*.js web/js/pages/*.js && node tools/check-imports.mjs web/js/*.js web/js/pages/*.js
+      - run: make smoke
       - run: docker build -t corebase .
