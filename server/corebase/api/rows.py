@@ -20,6 +20,8 @@ def _table_for(hole: dict, table_id: str) -> dict:
 
 
 def _gate(hole: dict) -> None:
+    from .holes import check_assignment
+    check_assignment(hole)
     if hole["state"] != "active":
         raise ApiError(423, "LOCKED", "Tables can only be edited when the hole is Active.")
     if hole["status"] != "in_progress":

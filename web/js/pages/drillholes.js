@@ -2,7 +2,7 @@
 import { MapView } from "./coords.js";
 import { DispatchList } from "./sampling.js";
 import { html, useState, useEffect, useRef, api, useLoad, Loading, ErrorBox, Icon, Pager, Search, PageHead, Panel, Section, Menu, Modal, Field,
-  TypedDelete, Empty, fmtDate, fmtDateTime, navigate, toast, toastError, STATUS, STATE, fileUrl, useSort, sortBy } from "../lib.js";
+  TypedDelete, Empty, fmtDate, fmtDateTime, initials, navigate, toast, toastError, STATUS, STATE, fileUrl, useSort, sortBy } from "../lib.js";
 
 export async function watchJob(job, label) {
   toast("Your job has been successfully submitted. Please visit the Jobs page.");
@@ -147,17 +147,59 @@ function ImportDialog({ project, onClose, onDone }) {
   </${Modal}>`;
 }
 
+const BASE_FILTERS = [
+  { field: "holeNumber", label: "Hole number", kind: "text" }, { field: "status", label: "Status", kind: "status" },
+  { field: "updatedBy", label: "Last updated by", kind: "user" }, { field: "createdBy", label: "Created by", kind: "user" },
+  { field: "updatedDate", label: "Last updated date", kind: "dates" }, { field: "createdDate", label: "Created date", kind: "dates" },
+  { field: "isAssigned", label: "Is assigned", kind: "bool" }, { field: "assignedTo", label: "Is assigned to", kind: "user" },
+  { field: "hasCoordinates", label: "Has coordinates", kind: "bool" }];
+
+function FilterValue({ def, value, onChange, users, lists }) {
+  if (def.kind === "status") return html`<select value=${value || "new"} onChange=${(e) => onChange(e.target.value)}>${Object.entries(STATUS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select>`;
+  if (def.kind === "user") return html`<select value=${value || ""} onChange=${(e) => onChange(e.target.value)}><option value="">Choose…</option>${users.map((u) => html`<option value=${u.id}>${u.name}</option>`)}</select>`;
+  if (def.kind === "bool" || def.type === "checkbox") return html`<select value=${value ? "1" : "0"} onChange=${(e) => onChange(e.target.value === "1")}><option value="1">Yes</option><option value="0">No</option></select>`;
+  if (def.kind === "dates") return html`<span class="row"><input type="date" aria-label="From date" value=${value?.from || ""} onInput=${(e) => onChange({ ...(value || {}), from: e.target.value })} />–<input type="date" aria-label="To date" value=${value?.to || ""} onInput=${(e) => onChange({ ...(value || {}), to: e.target.value })} /></span>`;
+  if (def.type === "list") return html`<select value=${value || ""} onChange=${(e) => onChange(e.target.value)}><option value="">Choose…</option>${(lists[def.list_id] || []).map((o) => html`<option value=${o.value}>${o.value}</option>`)}</select>`;
+  return html`<input value=${value || ""} placeholder="Contains" onInput=${(e) => onChange(e.target.value)} />`;
+}
+
 function FilterPopover({ project, filters, onApply }) {
-  const [open, setOpen] = useState(false); const [f, setF] = useState(filters);
+  const [open, setOpen] = useState(false); const [f, setF] = useState(filters); const [adding, setAdding] = useState(false); const [q, setQ] = useState("");
   useEffect(() => setF(filters), [filters, open]);
+  const schema = useLoad(() => (open ? api.get(`/projects/${project.id}/schema`) : Promise.resolve(null)), [open, project.id]);
+  const act = (schema.data?.activities || []).find((a) => a.activity.id === f.activityId) || schema.data?.activities?.[0];
+  const headerDefs = (act?.header.fields || []).map((x) => ({ field: "header:" + x.id, label: x.name, kind: "header", type: x.type, list_id: x.list_id }));
+  const defs = [...BASE_FILTERS, ...headerDefs];
+  const users = project.members || [];
   const toggleState = (s) => setF({ ...f, states: f.states.includes(s) ? f.states.filter((x) => x !== s) : [...f.states, s] });
-  return html`<span class="menu-wrap"><button class="btn" onClick=${() => setOpen(!open)}><${Icon} name="filter" />Filter<${Icon} name="chevd" size="14" /></button>
-    ${open && html`<div class="menu" style="width:280px;padding:12px;display:flex;flex-direction:column;gap:10px">
+  const extra = f.extra || [];
+  const setExtra = (i, p) => setF({ ...f, extra: extra.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+  return html`<span class="menu-wrap"><button class="btn" onClick=${() => setOpen(!open)}><${Icon} name="filter" />Filter${extra.length ? ` (${extra.length + 2})` : ""}<${Icon} name="chevd" size="14" /></button>
+    ${open && html`<div class="menu" style="width:340px;padding:12px;display:flex;flex-direction:column;gap:10px">
       <${Field} label="Activities"><select value=${f.activityId} onChange=${(e) => setF({ ...f, activityId: e.target.value })}><option value="">All</option>${project.activities.map((a) => html`<option value=${a.id}>${a.name}</option>`)}</select></${Field}>
       <${Field} label=${"State" + (f.states.length > 1 ? " (Multiple)" : "")}>${Object.entries(STATE).map(([k, v]) => html`<label class="check"><input type="checkbox" checked=${f.states.includes(k)} onChange=${() => toggleState(k)} />${v}</label>`)}</${Field}>
-      <div class="row"><button class="btn text" onClick=${() => setF({ activityId: "", states: ["active", "locked"] })}>Clear All</button><span class="spacer"></span>
+      ${extra.map((x, i) => { const def = defs.find((d) => d.field === x.field) || { label: x.field, kind: "text" }; return html`<${Field} label=${def.label}><div class="row">
+        ${def.kind === "header" && def.type !== "checkbox" && html`<select aria-label="Condition" value=${x.op || ""} onChange=${(e) => setExtra(i, { op: e.target.value })}><option value="">is</option><option value="empty">is empty</option><option value="notEmpty">is not empty</option></select>`}
+        ${!x.op && html`<${FilterValue} def=${def} value=${x.value} users=${users} lists=${act?.lists || {}} onChange=${(v) => setExtra(i, { value: v })} />`}
+        <button class="iconbtn" aria-label="Remove filter" onClick=${() => setF({ ...f, extra: extra.filter((_, j) => j !== i) })}><${Icon} name="x" size="14" /></button></div></${Field}>`; })}
+      ${adding ? html`<div class="section-block" style="padding:8px"><b class="small">Add New Filter</b><input placeholder="Search" value=${q} onInput=${(e) => setQ(e.target.value)} style="width:100%;margin:6px 0" />
+          <div style="max-height:180px;overflow:auto">${defs.filter((d) => d.label.toLowerCase().includes(q.toLowerCase()) && !extra.some((x) => x.field === d.field)).map((d) => html`
+            <button class="btn text" style="display:flex;width:100%;height:26px" onClick=${() => { setF({ ...f, extra: [...extra, { field: d.field, value: d.kind === "bool" ? true : d.kind === "status" ? "in_progress" : "" }] }); setAdding(false); setQ(""); }}>${d.label}</button>`)}</div></div>`
+        : html`<a onClick=${() => setAdding(true)}>+ Add New</a>`}
+      <div class="row"><button class="btn text" onClick=${() => setF({ activityId: "", states: ["active", "locked"], extra: [] })}>Clear All</button><span class="spacer"></span>
         <button class="btn text" onClick=${() => setOpen(false)}>Cancel</button><button class="btn primary" onClick=${() => { onApply(f); setOpen(false); }}>Apply</button></div>
     </div>`}</span>`;
+}
+
+function AssignModal({ holes, project, onClose, onDone }) {
+  const editors = (project.members || []).filter((m) => m.role === "editor");
+  const [uid, setUid] = useState(holes[0]?.assignedTo?.id || editors[0]?.id || "");
+  const go = (userId) => api.post("/holes/assign", { holeIds: holes.map((h) => h.id), userId }).then(() => { toast(userId ? "Assigned" : "Unassigned"); onDone(); onClose(); }, toastError);
+  return html`<${Modal} title="Assign" icon="user" onClose=${onClose} footer=${html`<button class="btn text" onClick=${() => go(null)}>Unassign</button><span class="spacer"></span><button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!uid} onClick=${() => go(uid)}>Assign</button>`}>
+    <div>${holes.length === 1 ? html`Assign <b>${holes[0].holeNumber}</b> to a user.` : `Assign ${holes.length} drill holes to a user.`} Only the assignee (and administrators) can edit an assigned hole.</div>
+    <${Field} label="User"><select value=${uid} onChange=${(e) => setUid(e.target.value)}><option value="">Choose…</option>${editors.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</select></${Field}>
+    ${!editors.length && html`<div class="small muted">Add editors to this project in Site Settings → Projects.</div>`}
+  </${Modal}>`;
 }
 
 export function HoleProperties({ hole, project }) {
@@ -167,7 +209,7 @@ export function HoleProperties({ hole, project }) {
   return html`<${Section} title="Map View"><${MapView} hole=${hole} /></${Section}>
     <${Section} title=${hole.holeNumber}><dl>
       <dt>Activity</dt><dd>${hole.activityName}</dd><dt>Status</dt><dd>${STATUS[hole.status]}</dd><dt>State</dt><dd>${STATE[hole.state]}</dd>
-      <dt>Created By</dt><dd>${hole.createdBy}</dd><dt>Created On</dt><dd>${fmtDateTime(hole.createdOn)}</dd>
+      <dt>Assigned To</dt><dd>${hole.assignedTo?.name || "—"}</dd><dt>Created By</dt><dd>${hole.createdBy}</dd><dt>Created On</dt><dd>${fmtDateTime(hole.createdOn)}</dd>
       <dt>Modified By</dt><dd>${hole.modifiedBy}</dd><dt>Modified On</dt><dd>${fmtDateTime(hole.modifiedOn)}</dd></dl></${Section}>
     <${Section} title="Related Events" initial=${false}>${(ev?.items || []).map((e) => html`<div><b>${e.description}</b><div class="muted">${e.user} · ${fmtDateTime(e.date)}</div></div>`)}
       ${ev && !ev.items.length && html`<div class="muted">No events.</div>`}</${Section}>`;
@@ -180,7 +222,7 @@ export function DrillHolesPage({ projectId, user, tab = "holes" }) {
   const [sel, setSel] = useState([]); const [focus, setFocus] = useState(null); const [panel, setPanel] = useState(true);
   const [modal, setModal] = useState(null);
   useEffect(() => { const t = setTimeout(() => { setQd(q); setPage(1); }, 250); return () => clearTimeout(t); }, [q]);
-  const holes = useLoad(() => api.get(`/projects/${projectId}/holes?q=${encodeURIComponent(qd)}&page=${page}&size=${size}&activityId=${filters.activityId}&states=${filters.states.join(",")}`),
+  const holes = useLoad(() => api.get(`/projects/${projectId}/holes?q=${encodeURIComponent(qd)}&page=${page}&size=${size}&activityId=${filters.activityId}&states=${filters.states.join(",")}&filters=${encodeURIComponent(JSON.stringify((filters.extra || []).filter((x) => x.op || (x.value !== "" && x.value != null))))}`),
     [projectId, qd, page, size, filters]);
   const [sort, th] = useSort("holeNumber");
   if (proj.loading && !proj.data) return html`<${Loading} />`;
@@ -193,6 +235,7 @@ export function DrillHolesPage({ projectId, user, tab = "holes" }) {
   const rowMenu = (h) => [
     { label: "Edit Name", icon: "edit", disabled: !canEdit || h.state !== "active", onClick: () => setModal({ type: "rename", hole: h }) },
     { label: "Change State", icon: "state", disabled: !canEdit, onClick: () => setModal({ type: "state", holes: [h] }) },
+    { label: "Assign", icon: "user", disabled: !canEdit, onClick: () => setModal({ type: "assign", holes: [h] }) },
     { label: "Export", icon: "download", onClick: () => setModal({ type: "export", holes: [h] }) },
     { label: "Clone", icon: "copy", disabled: !canEdit, onClick: () => setModal({ type: "clone", hole: h }) },
     { label: "Delete", icon: "trash", disabled: !canEdit || h.state === "locked", onClick: () => setModal({ type: "delete", hole: h }) }];
@@ -209,6 +252,7 @@ export function DrillHolesPage({ projectId, user, tab = "holes" }) {
     ${sel.length > 0 && html`<div class="bulkbar">
       <button class="btn" disabled=${sel.length !== 1 || !canEdit} onClick=${() => setModal({ type: "rename", hole: selected[0] })}><${Icon} name="edit" />Edit Name</button>
       <button class="btn" disabled=${!canEdit} onClick=${() => setModal({ type: "state", holes: selected })}><${Icon} name="state" />Change State</button>
+      <button class="btn" disabled=${!canEdit} onClick=${() => setModal({ type: "assign", holes: selected })}><${Icon} name="user" />Assign</button>
       <button class="btn" onClick=${() => setModal({ type: "export", holes: selected })}><${Icon} name="download" />Export</button>
       <button class="btn" disabled=${sel.length !== 1 || !canEdit} onClick=${() => setModal({ type: "clone", hole: selected[0] })}><${Icon} name="copy" />Clone</button>
       <button class="btn" disabled=${sel.length !== 1 || !canEdit} onClick=${() => setModal({ type: "delete", hole: selected[0] })}><${Icon} name="trash" />Delete</button></div>`}
@@ -221,7 +265,7 @@ export function DrillHolesPage({ projectId, user, tab = "holes" }) {
         <tbody>${sortBy(items, sort.key, sort.dir).map((h) => html`<tr class=${focus === h.id ? "sel" : ""} onClick=${() => setFocus(h.id)}>
           <td class="chk" onClick=${(e) => e.stopPropagation()}><input type="checkbox" aria-label=${"Select " + h.holeNumber} checked=${sel.includes(h.id)} onChange=${(e) => setSel(e.target.checked ? [...sel, h.id] : sel.filter((x) => x !== h.id))} /></td>
           <td><a href=${"#/holes/" + h.id}>${h.holeNumber}</a> ${h.state !== "active" && html`<span class=${"badge " + h.state}>${h.state.toUpperCase()}</span>`}</td>
-          <td>${h.activityName}</td><td class="muted">—</td>
+          <td>${h.activityName}</td><td>${h.assignedTo ? html`<span class="row" title=${h.assignedTo.name}><span class="avatar">${initials(h.assignedTo.name)}</span>${h.assignedTo.name}</span>` : html`<span class="muted">—</span>`}</td>
           <td><span class="progress" title=${h.progress + "%"}><i style=${`width:${h.progress}%`} /></span></td>
           <td><span class=${"status " + h.status}>${STATUS[h.status]}</span></td><td>${fmtDate(h.createdOn)}</td><td>${fmtDate(h.modifiedOn)}</td>
           <td class="menu"><${Menu} items=${rowMenu(h)} /></td></tr>`)}</tbody></table>`}</div>
@@ -231,6 +275,7 @@ export function DrillHolesPage({ projectId, user, tab = "holes" }) {
   ${modal?.type === "new" && html`<${CreateHole} project=${project} onClose=${() => setModal(null)} />`}
   ${modal?.type === "import" && html`<${ImportDialog} project=${project} onClose=${() => setModal(null)} onDone=${reload} />`}
   ${modal?.type === "state" && html`<${ChangeState} holes=${modal.holes} onClose=${() => setModal(null)} onDone=${reload} />`}
+  ${modal?.type === "assign" && html`<${AssignModal} holes=${modal.holes} project=${project} onClose=${() => setModal(null)} onDone=${reload} />`}
   ${modal?.type === "clone" && html`<${CloneLoader} hole=${modal.hole} onClose=${() => setModal(null)} onDone=${(h) => navigate(`/holes/${h.id}`)} />`}
   ${modal?.type === "rename" && html`<${RenameHole} hole=${modal.hole} onClose=${() => setModal(null)} onDone=${reload} />`}
   ${modal?.type === "export" && html`<${ExportOptions} projectId=${projectId} count=${modal.holes.length} onClose=${() => setModal(null)} onExport=${(o) => exportHoles(projectId, modal.holes.map((h) => h.id), o)} />`}

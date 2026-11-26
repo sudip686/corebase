@@ -1,13 +1,15 @@
 // SCR-02 Projects: tiles / list toggle, Show n, pager, search.
-import { html, useState, useEffect, api, useLoad, Loading, ErrorBox, Icon, Pager, Search, PageHead, Empty, fmtDate, navigate, useSort, sortBy } from "../lib.js";
+import { html, useState, useEffect, api, useLoad, toastError, Loading, ErrorBox, Icon, Pager, Search, PageHead, Empty, fmtDate, navigate, useSort, sortBy } from "../lib.js";
 
 export function ProjectsPage({ user }) {
   const [view, setView] = useState(() => { try { return localStorage.getItem("corebase.pview") || "tiles"; } catch { return "tiles"; } });
   const [q, setQ] = useState(""); const [page, setPage] = useState(1); const [size, setSize] = useState(20);
   const [qd, setQd] = useState("");
   useEffect(() => { const t = setTimeout(() => { setQd(q); setPage(1); }, 250); return () => clearTimeout(t); }, [q]);
-  const { data, error, loading } = useLoad(() => api.get(`/projects?q=${encodeURIComponent(qd)}&page=${page}&size=${size}`), [qd, page, size]);
+  const { data, error, loading, reload } = useLoad(() => api.get(`/projects?q=${encodeURIComponent(qd)}&page=${page}&size=${size}`), [qd, page, size]);
   const [sort, th] = useSort("name");
+  const pin = (p, e) => { e?.stopPropagation?.(); (p.pinned ? api.del(`/projects/${p.id}/pin`) : api.post(`/projects/${p.id}/pin`)).then(reload, toastError); };
+  const pinBtn = (p) => html`<button class=${"iconbtn" + (p.pinned ? " on" : "")} aria-label=${p.pinned ? "Unpin project" : "Pin project"} title=${p.pinned ? "Unpin" : "Pin"} onClick=${(e) => pin(p, e)}>📌</button>`;
   const setV = (v) => { setView(v); try { localStorage.setItem("corebase.pview", v); } catch { /* */ } };
   return html`<div class="page-body">
     <${PageHead} title="Projects" right=${html`<div class="row" style="margin-left:auto">
@@ -18,8 +20,8 @@ export function ProjectsPage({ user }) {
       ${user.isAdmin && html`<button class="btn primary" onClick=${() => navigate("/configuration/projects/new")}><${Icon} name="plus" />New</button>`}</div>
     ${loading && !data ? html`<${Loading} />` : error ? html`<${ErrorBox} error=${error} />` : !data.items.length ? html`<div class="card"><${Empty} title="No Projects Matched Your Search." text="There are no results for the search." /></div>`
       : view === "tiles" ? html`<div class="tiles">${data.items.map((p) => html`<div class="tile" onClick=${() => navigate(`/projects/${p.id}/drillhole`)}>
-          <div class="thumb"><img src="favicon.svg" alt="" /></div><div class="nm">${p.name}</div></div>`)}</div>`
+          <div class="thumb"><img src="favicon.svg" alt="" /></div><div class="nm row">${p.name}<span class="spacer"></span>${pinBtn(p)}</div></div>`)}</div>`
       : html`<div class="card"><table class="grid"><thead><tr>${th("name", "Project")}${th("description", "Description")}${th("location", "Location")}${th("lastUpdated", "Last Updated")}</tr></thead>
-          <tbody>${sortBy(data.items, sort.key, sort.dir).map((p) => html`<tr><td><a href=${`#/projects/${p.id}/drillhole`}>${p.name}</a></td><td>${p.description}</td><td>${p.location}</td><td>${fmtDate(p.lastUpdated)}</td></tr>`)}</tbody></table></div>`}
+          <tbody>${sortBy(data.items, sort.key, sort.dir).map((p) => html`<tr><td>${pinBtn(p)}<a href=${`#/projects/${p.id}/drillhole`}>${p.name}</a></td><td>${p.description}</td><td>${p.location}</td><td>${fmtDate(p.lastUpdated)}</td></tr>`)}</tbody></table></div>`}
   </div>`;
 }

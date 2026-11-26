@@ -7,10 +7,10 @@ CoreBase is a web app for logging drill holes: configurable headers and interval
 
 | Area | Features |
 |---|---|
-| Shell | Sidebar (Home, Projects, Export Templates, Reporting, Events, Site Settings), top bar, account menu, Leave Feedback |
+| Shell | Notifications bell (replies, @mentions, finished jobs, assignments; unread dot), What's New with build number, Sidebar (Home, Projects, Export Templates, Reporting, Events, Site Settings), top bar, account menu, Leave Feedback |
 | Home | Recent Projects, Recent Events timeline |
-| Projects | Tiles/list views, search, paging |
-| Drill Holes | Search, Activity/State filter, **New** (auto-numbered MX-000…), **Import** CSV, bulk **Export**, **Change State** (Active/Locked/Archived), Edit Name, Clone (choose tables, clone files), typed-name Delete, Properties panel |
+| Projects | Tiles/list views, search, paging, pin projects (pinned first, also on Home) |
+| Drill Holes | Search, Filter (Activity, State, + Add New: hole number, status, created/updated by and date, assigned, has coordinates, any header field), Assign (assignee-only editing), Assigned To column, **New** (auto-numbered MX-000…), **Import** CSV, bulk **Export**, **Change State** (Active/Locked/Archived), Edit Name, Clone (choose tables, clone files), typed-name Delete, Properties panel |
 | Hole header | Autosave on blur, required/min/max/list/date checks with inline errors, file field, **Status** New → In Progress (only when the header is valid), locked = read-only |
 | Tables | AG Grid: blank last row, From prefilled from previous To, Thickness, red error cells with messages (`To must be greater than From.`, `Overlap 5 - 10 is not allowed.`, `Gap 5 - 7 is not allowed.`), ‹ › error navigation, show-only-errors, Create Rows, Jump to Depth, Copy Rows, right-click menu (Delete Selected Row(s), Merge, Split Row, Insert Row Above/Below), download CSV |
 | Coordinates | Coordinates sheet per hole (Grid, Easting/Northing or Longitude/Latitude, Elevation) with checks, Map View in properties (OpenStreetMap + proj4), Grids in Site Settings; coordinates import (auto-detected), export and clone |
@@ -18,7 +18,7 @@ CoreBase is a web app for logging drill holes: configurable headers and interval
 | Sampling | Site Settings → Sampling: analytes & units (detection limits), lab services, reference material (standards with certified value ± SD, blanks), analysis workflows. Samples table with Sample Type / CRM Code / Parent Sample; sample numbers unique per project |
 | Sample Dispatch | Project tab: create a draft from undispatched samples, Dispatch, submittal CSV, import lab certificate CSV (versioned; `<x` = x/2, IS/NSS = no value; unknown sample IDs reported), automatic QAQC status (standards ±2/±3 SD, blanks ≤5×/10× LDL, field duplicates ≤20/30 % RD), change status with reason, Release (failed results held) → Assay Results sheet on the hole |
 | Reporting | QAQC charts: Z-Score, Standard Control, Duplicate Scatterplot, Blank Control (filter by project, analyte, CRM) |
-| Events | Events list, Jobs list with download/log, Posts with replies, Visible By and Link to Object |
+| Events | Events list, Jobs list with download/log, Posts with replies, Visible By, Link to Object, edit own post (no delete except administrators) |
 | Formulas | Formula language (and/or/not, comparisons, + - * /, ifThen, isEmpty, inList, round, dateDiff, prevRow/nextRow, headerValue…; sandboxed, no eval). Calculated header fields and table columns (read-only, recomputed on read and export). Validations page: rules per table or header with Block / Error / Warning, message, field to flag, live syntax check, Inputs and Functions panels |
 | Site Settings | Fields library (every field/column and where it's used), Lists (values, colours, active), Tables (type, gaps/overlaps/duplicates, overlap policy, columns), Headers (fields), Activities (header + tables, prefix), Projects (activities, members editor/read-only), Users (admin, reviewer, active, reset password) |
 | Export Templates | Named per-project templates: choose files (header/tables), columns and order, quoting, date format (YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY), include files, shared/private; pick one in Export Options |

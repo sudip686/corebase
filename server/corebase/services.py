@@ -154,6 +154,7 @@ def serialize_hole(db: Session, h: dict, *, activity_name: str | None = None, he
             (db.one("SELECT name FROM activities WHERE id = ?", [h["activity_id"]]) or {}).get("name", ""),
             "holeNumber": h["hole_number"], "status": h["status"], "state": h["state"],
             "headerValues": loads(h["header_values"], {}), "version": h["version"],
+            "assignedTo": ({"id": h.get("assigned_to"), "name": user_name(db, h.get("assigned_to"))} if h.get("assigned_to") else None),
             "progress": table_progress(db, h, header),
             "createdBy": user_name(db, h["created_by"]), "createdOn": h["created_at"],
             "modifiedBy": user_name(db, h["updated_by"]), "modifiedOn": h["updated_at"]}

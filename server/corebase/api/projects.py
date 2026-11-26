@@ -50,17 +50,38 @@ def list_projects():
     items = visible_projects()
     if q:
         items = [p for p in items if q in p["name"].lower() or q in (p["description"] or "").lower()]
-    items.sort(key=lambda p: p["name"].lower())
+    pins = _pins()
+    items.sort(key=lambda p: (p["id"] not in pins, p["name"].lower()))
     total = len(items)
     items = items[(page - 1) * size: page * size]
-    return jsonify(items=[project_dict(p) for p in items], page=page, size=size, total=total)
+    return jsonify(items=[project_dict(p) | {"pinned": p["id"] in pins} for p in items], page=page, size=size, total=total)
+
+
+def _pins() -> set[str]:
+    return {r["project_id"] for r in g.db.all("SELECT project_id FROM project_pins WHERE user_id = ?", [g.user["id"]])}
+
+
+@bp.post("/projects/<pid>/pin")
+@login_required
+def pin(pid: str):
+    require_project(pid)
+    if pid not in _pins():
+        g.db.insert("project_pins", {"user_id": g.user["id"], "project_id": pid, "created_at": now()})
+    return jsonify(pinned=True)
+
+
+@bp.delete("/projects/<pid>/pin")
+@login_required
+def unpin(pid: str):
+    g.db.execute("DELETE FROM project_pins WHERE user_id = ? AND project_id = ?", [g.user["id"], pid])
+    return jsonify(pinned=False)
 
 
 @bp.get("/home")
 @login_required
 def home():
     projects = {p["id"]: p for p in visible_projects()}
-    recent: list[str] = []
+    recent: list[str] = [p for p in _pins() if p in projects][:3]
     for e in g.db.all("SELECT project_id FROM events WHERE actor_id = ? AND project_id IS NOT NULL "
                       "ORDER BY created_at DESC LIMIT 200", [g.user["id"]]):
         pid = e["project_id"]

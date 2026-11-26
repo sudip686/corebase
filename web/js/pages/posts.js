@@ -37,13 +37,17 @@ export function PostComposer({ onPosted, startOpen = false, parentId, compact })
 }
 
 function PostCard({ p, onChange }) {
-  const [replying, setReplying] = useState(false);
+  const [replying, setReplying] = useState(false); const [editing, setEditing] = useState(null); const [text, setText] = useState("");
+  const saveEdit = (id) => api.put(`/posts/${id}`, { body: text }).then(() => { setEditing(null); onChange(); }, toastError);
   const del = (id) => api.del(`/posts/${id}`).then(() => { toast("Post deleted"); onChange(); }, toastError);
   const one = (x, reply) => html`<div class="tl-card" style=${reply ? "margin-left:28px" : ""}>
     <div class="row"><span class="avatar">${initials(x.author)}</span><b>${x.author}</b><span class="small muted">${fmtDateTime(x.createdOn)}</span>
       ${x.visibility === "admins" && html`<span class="badge admin">ADMINS</span>`}<span class="spacer"></span>
-      ${x.canDelete && html`<button class="iconbtn" aria-label="Delete post" title="Delete" onClick=${() => del(x.id)}><${Icon} name="trash" size="14" /></button>`}</div>
-    <div style="white-space:pre-wrap;margin:6px 0">${x.body}</div>
+      ${x.canEdit && editing !== x.id && html`<button class="iconbtn" aria-label="Edit post" title="Edit" onClick=${() => { setEditing(x.id); setText(x.body); }}><${Icon} name="edit" size="14" /></button>`}
+      ${x.canDelete && html`<button class="iconbtn" aria-label="Delete post" title="Delete (administrator)" onClick=${() => del(x.id)}><${Icon} name="trash" size="14" /></button>`}</div>
+    ${editing === x.id ? html`<div style="display:flex;flex-direction:column;gap:6px;margin:6px 0"><textarea rows="2" aria-label="Edit post" value=${text} onInput=${(e) => setText(e.target.value)} />
+        <div class="row"><span class="spacer"></span><button class="btn text" onClick=${() => setEditing(null)}>Cancel</button><button class="btn primary" disabled=${!text.trim()} onClick=${() => saveEdit(x.id)}>Save</button></div></div>`
+      : html`<div style="white-space:pre-wrap;margin:6px 0">${x.body}${x.edited && html` <span class="small muted">(edited)</span>`}</div>`}
     ${x.link && html`<div class="small">${x.link.type === "hole" ? html`<a href=${"#/holes/" + x.link.id}>${x.link.label}</a>` : html`<a href=${`#/projects/${x.link.id}/drillhole`}>${x.link.label}</a>`}</div>`}
     ${!reply && html`<div class="small" style="text-align:right"><a onClick=${() => setReplying(!replying)}>Reply</a></div>`}</div>`;
   return html`<div>${one(p)}${(p.replies || []).map((r) => one(r, true))}

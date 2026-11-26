@@ -123,6 +123,8 @@ CREATE TABLE IF NOT EXISTS validation_rules (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, scope TEXT NOT NULL, target_id TEXT NOT NULL,
   formula TEXT NOT NULL, severity TEXT NOT NULL, message TEXT, field TEXT, active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS project_pins (
+  user_id TEXT NOT NULL, project_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, project_id));
 CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY, author_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT,
   project_id TEXT, hole_id TEXT, visibility TEXT NOT NULL DEFAULT 'everyone',
@@ -182,8 +184,31 @@ class Database:
             for stmt in [s.strip() for s in ddl.split(";") if s.strip()]:
                 cur.execute(stmt)
             conn.commit()
+            # additive column migrations (idempotent): (table, column, type)
+            for table, col, typ in _COLUMNS:
+                if not self._has_column(cur, table, col):
+                    cur.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            conn.commit()
         finally:
             conn.close()
+
+
+_COLUMNS = [
+    ("holes", "assigned_to", "TEXT"),
+    ("users", "notifications_seen_at", "TEXT"),
+    ("posts", "edited", "INTEGER NOT NULL DEFAULT 0"),
+]
+
+
+def _has_column_impl(db, cur, table: str, col: str) -> bool:
+    if db.is_pg:
+        cur.execute("SELECT 1 FROM information_schema.columns WHERE table_name = %s AND column_name = %s", (table, col))
+        return cur.fetchone() is not None
+    cur.execute(f"PRAGMA table_info({table})")
+    return any((r[1] if not isinstance(r, dict) else r["name"]) == col for r in cur.fetchall())
+
+
+Database._has_column = lambda self, cur, table, col: _has_column_impl(self, cur, table, col)
 
 
 class Session:

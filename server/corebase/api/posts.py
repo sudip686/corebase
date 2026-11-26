@@ -29,7 +29,8 @@ def post_dict(p: dict, replies: list | None = None) -> dict:
         link = {"type": "project", "id": p["project_id"], "label": pr["name"] if pr else "(deleted)"}
     d = {"id": p["id"], "body": p["body"], "author": user_name(g.db, p["author_id"]), "authorId": p["author_id"],
          "visibility": p["visibility"], "link": link, "parentId": p["parent_id"], "createdOn": p["created_at"],
-         "canDelete": p["author_id"] == g.user["id"] or bool(g.user["is_admin"])}
+         "canDelete": bool(g.user["is_admin"]), "canEdit": p["author_id"] == g.user["id"],
+         "edited": bool(p.get("edited"))}
     if replies is not None:
         d["replies"] = replies
     return d
@@ -94,8 +95,59 @@ def delete_post(pid: str):
     p = g.db.one("SELECT * FROM posts WHERE id = ?", [pid])
     if not p or not _can_see(p, {x["id"] for x in visible_projects()}):
         raise ApiError(404, "NOT_FOUND", "Not found.")
-    if p["author_id"] != g.user["id"] and not g.user["is_admin"]:
-        raise ApiError(403, "FORBIDDEN", "You can only delete your own posts.")
+    if not g.user["is_admin"]:
+        raise ApiError(403, "FORBIDDEN", "Posts can be edited but not deleted. An administrator can remove a post.")
     g.db.execute("DELETE FROM posts WHERE parent_id = ?", [pid])
     g.db.execute("DELETE FROM posts WHERE id = ?", [pid])
+    return jsonify(ok=True)
+
+
+@bp.put("/posts/<pid>")
+@login_required
+def edit_post(pid: str):
+    p = g.db.one("SELECT * FROM posts WHERE id = ?", [pid])
+    if not p or not _can_see(p, {x["id"] for x in visible_projects()}):
+        raise ApiError(404, "NOT_FOUND", "Not found.")
+    if p["author_id"] != g.user["id"]:
+        raise ApiError(403, "FORBIDDEN", "You can only edit your own posts.")
+    body = str((request.get_json(silent=True) or {}).get("body", "")).strip()
+    if not body:
+        raise ApiError(422, "INVALID", "Write a comment first.")
+    g.db.update("posts", pid, {"body": body[:5000], "updated_at": now(), "edited": 1})
+    return jsonify(post_dict(g.db.one("SELECT * FROM posts WHERE id = ?", [pid])))
+
+
+# ---------------------------------------------------------------- notifications (bell)
+@bp.get("/notifications")
+@login_required
+def notifications():
+    """Replies to my posts, posts that @mention me, my finished jobs and holes assigned to me."""
+    allowed = {x["id"] for x in visible_projects()}
+    me, name = g.user["id"], g.user["name"]
+    seen = g.db.one("SELECT notifications_seen_at FROM users WHERE id = ?", [me])["notifications_seen_at"] or ""
+    items = []
+    mine = {r["id"] for r in g.db.all("SELECT id FROM posts WHERE author_id = ?", [me])}
+    for p in g.db.all("SELECT * FROM posts WHERE author_id != ? ORDER BY created_at DESC LIMIT 300", [me]):
+        if not _can_see(p, allowed):
+            continue
+        if p["parent_id"] in mine:
+            items.append({"kind": "reply", "text": f"{user_name(g.db, p['author_id'])} replied: {p['body'][:120]}", "date": p["created_at"], "link": "/events?tab=posts"})
+        elif f"@{name}".lower() in p["body"].lower():
+            items.append({"kind": "mention", "text": f"{user_name(g.db, p['author_id'])} mentioned you: {p['body'][:120]}", "date": p["created_at"], "link": "/events?tab=posts"})
+    for j in g.db.all("SELECT * FROM jobs WHERE created_by = ? AND status IN ('succeeded', 'failed') ORDER BY finished_at DESC LIMIT 50", [me]):
+        items.append({"kind": "job", "text": f"{j['name']}: {'finished' if j['status'] == 'succeeded' else 'failed'}", "date": j["finished_at"] or j["created_at"], "link": "/events?tab=jobs"})
+    for e in g.db.all("SELECT * FROM events WHERE verb = 'assigned' AND actor_id != ? ORDER BY created_at DESC LIMIT 100", [me]):
+        if e["project_id"] in allowed and name in e["description"]:
+            items.append({"kind": "assigned", "text": e["description"], "date": e["created_at"], "link": f"/holes/{e['hole_id']}"})
+    items.sort(key=lambda i: i["date"] or "", reverse=True)
+    items = items[:50]
+    for i in items:
+        i["unread"] = (i["date"] or "") > seen
+    return jsonify(items=items, unread=sum(1 for i in items if i["unread"]))
+
+
+@bp.post("/notifications/seen")
+@login_required
+def notifications_seen():
+    g.db.execute("UPDATE users SET notifications_seen_at = ? WHERE id = ?", [now(), g.user["id"]])
     return jsonify(ok=True)

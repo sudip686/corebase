@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
 
 from flask import Blueprint, Response, current_app, g, jsonify, request
 
 from ..db import blob, dumps, loads, new_id, now
 from ..errors import ApiError
 from ..security import login_required, require_hole, require_project
-from ..services import (activity_bundle, emit, header_def, header_issues, history, hole_path,
+from ..services import (activity_bundle, emit, header_def, header_issues, history, hole_path, user_name,
                         list_values_map, serialize_hole)
 from ..domain import validation as V
 from .projects import page_args
@@ -81,6 +82,12 @@ def list_holes(pid: str):
         sql += " AND LOWER(hole_number) LIKE ?"
         params.append(f"%{q}%")
     rows = g.db.all(sql + " ORDER BY hole_number", params)
+    if request.args.get("filters"):
+        try:
+            flt = json.loads(request.args["filters"])
+        except ValueError:
+            raise ApiError(422, "INVALID", "Filters must be JSON.") from None
+        rows = [h for h in rows if all(_match(h, f) for f in flt)]
     total = len(rows)
     rows = rows[(page - 1) * size: page * size]
     names = {a["id"]: a["name"] for a in g.db.all("SELECT id, name FROM activities")}
@@ -93,6 +100,64 @@ def list_holes(pid: str):
         items.append(serialize_hole(g.db, h, activity_name=names.get(h["activity_id"], ""),
                                     header=headers[h["activity_id"]]))
     return jsonify(items=items, total=total, page=page, size=size)
+
+
+def _match(h: dict, f: dict) -> bool:
+    """One register filter (Add New Filter): {field, value[, op]}."""
+    field, val, op = f.get("field"), f.get("value"), f.get("op", "")
+    txt = lambda x: str(x or "").lower()  # noqa: E731
+    if field == "holeNumber":
+        return txt(val) in txt(h["hole_number"])
+    if field == "status":
+        return h["status"] == val
+    if field == "createdBy":
+        return h["created_by"] == val
+    if field == "updatedBy":
+        return h["updated_by"] == val
+    if field in ("createdDate", "updatedDate"):
+        d = (h["created_at"] if field == "createdDate" else h["updated_at"])[:10]
+        lo, hi = (val or {}).get("from") or "0000", (val or {}).get("to") or "9999"
+        return lo <= d <= hi
+    if field == "isAssigned":
+        return bool(h.get("assigned_to")) == bool(val)
+    if field == "assignedTo":
+        return h.get("assigned_to") == val
+    if field == "hasCoordinates":
+        c = g.db.one("SELECT x, y FROM hole_coordinates WHERE hole_id = ?", [h["id"]])
+        return bool(c and c["x"] and c["y"]) == bool(val)
+    if field and field.startswith("header:"):
+        v = loads(h["header_values"], {}).get(field[7:])
+        if op == "empty":
+            return v in (None, "")
+        if op == "notEmpty":
+            return v not in (None, "")
+        if isinstance(v, bool) or isinstance(val, bool):
+            return bool(v) == bool(val)
+        return txt(val) in txt(v)
+    return True
+
+
+@bp.post("/holes/assign")
+@login_required
+def assign():
+    """Assign (or unassign with userId null) drill holes to a project user."""
+    d = request.get_json(silent=True) or {}
+    uid = d.get("userId") or None
+    out = []
+    for hid in d.get("holeIds") or []:
+        hole, project = require_hole(hid, "edit")
+        if hole.get("assigned_to") and hole["assigned_to"] != g.user["id"] and not g.user["is_admin"]:
+            raise ApiError(423, "ASSIGNED", f"{hole['hole_number']} is assigned to {user_name(g.db, hole['assigned_to'])}.")
+        if uid:
+            u = g.db.one("SELECT * FROM users WHERE id = ? AND active = 1", [uid])
+            member = g.db.one("SELECT role FROM project_members WHERE project_id = ? AND user_id = ?", [project["id"], uid])
+            if not u or not (u["is_admin"] or (member and member["role"] == "editor")):
+                raise ApiError(422, "INVALID", "Holes can only be assigned to editors of this project.")
+        g.db.execute("UPDATE holes SET assigned_to = ?, updated_by = ?, updated_at = ? WHERE id = ?", [uid, g.user["id"], now(), hid])
+        desc = f"Assigned drill hole {hole['hole_number']} to {user_name(g.db, uid)}" if uid else f"Unassigned drill hole {hole['hole_number']}"
+        emit(g.db, g.user, "assigned", desc, project_id=project["id"], hole_id=hid, target_path=hole_path(g.db, hole))
+        out.append(hid)
+    return jsonify(updated=out)
 
 
 @bp.post("/projects/<pid>/holes")
@@ -124,7 +189,15 @@ def get_hole(hid: str):
     return jsonify(out)
 
 
+def check_assignment(hole: dict) -> None:
+    """A hole assigned to someone is editable only by that person (and administrators)."""
+    who = hole.get("assigned_to")
+    if who and who != g.user["id"] and not g.user["is_admin"]:
+        raise ApiError(423, "ASSIGNED", f"This hole is assigned to {user_name(g.db, who)}.")
+
+
 def _editable(hole: dict) -> None:
+    check_assignment(hole)
     if hole["state"] == "locked":
         raise ApiError(423, "LOCKED", "This hole is locked and cannot be edited.")
     if hole["state"] == "archived":

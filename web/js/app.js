@@ -1,5 +1,5 @@
 // App shell: sidebar, top bar, footer, hash router.
-import { html, render, useState, useEffect, Icon, Menu, Modal, Toasts, Field, api, session, navigate, useRoute, toast, toastError } from "./lib.js";
+import { html, render, useState, useEffect, Icon, Menu, Modal, Toasts, Field, api, session, navigate, useRoute, toast, toastError, fmtDateTime } from "./lib.js";
 import { HomePage } from "./pages/home.js";
 import { ProjectsPage } from "./pages/projects.js";
 import { DrillHolesPage } from "./pages/drillholes.js";
@@ -46,9 +46,36 @@ function Feedback({ onClose }) {
   </${Modal}>`;
 }
 
+const RELEASE = "2026.11";
+const NOTES = [
+  "Sampling: lab services, reference material, analysis workflows, sample dispatch, certificate import with QAQC checks and release.",
+  "Reporting: Z-Score, Standard Control, Duplicate Scatterplot and Blank Control charts.",
+  "Formulas: calculated fields and columns, and custom validation rules (Block / Error / Warning).",
+  "Coordinates sheet with Map View, Downhole Survey and Striplog with PDF/PNG export.",
+  "Import mapping step, Export Templates, Clone, Merge/Split/Insert rows, Copy Rows, Posts and replies.",
+  "Assign drill holes, more register filters (+ Add New), pinned projects and notifications."];
+
+function WhatsNew({ build, onClose }) {
+  return html`<${Modal} title="What's New" icon="gift" onClose=${onClose} footer=${html`<span class="small muted">Build ${build || "local"}</span><button class="btn primary" onClick=${onClose}>Close</button>`}>
+    <b>Release ${RELEASE}</b><ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px">${NOTES.map((n) => html`<li>${n}</li>`)}</ul></${Modal}>`;
+}
+
+function Bell() {
+  const [open, setOpen] = useState(false); const [data, setData] = useState(null);
+  const load = () => api.get("/notifications").then(setData, () => {});
+  useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, []);
+  const toggle = () => { const o = !open; setOpen(o); if (o && data?.unread) api.post("/notifications/seen").then(load, () => {}); };
+  return html`<span class="menu-wrap"><button class="iconbtn" aria-label="Notifications" title="Notifications" onClick=${toggle}><${Icon} name="bell" />${data?.unread > 0 && html`<span class="dot"></span>`}</button>
+    ${open && html`<div class="menu" style="width:340px;max-height:420px;overflow:auto">
+      ${!data?.items.length ? html`<div class="muted small" style="padding:12px">No notifications yet.</div>` : data.items.map((n) => html`<button onClick=${() => { setOpen(false); navigate(n.link); }}>
+        <span style="display:flex;flex-direction:column;align-items:flex-start;gap:2px"><span style=${n.unread ? "font-weight:600" : ""}>${n.text}</span><span class="small muted">${fmtDateTime(n.date)}</span></span></button>`)}
+      <hr /><button onClick=${() => { setOpen(false); navigate("/events"); }}>All Events</button></div>`}</span>`;
+}
+
 function Shell({ user, onLogout, children, path }) {
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem("corebase.nav") === "c"; } catch { return false; } });
-  const [fb, setFb] = useState(false);
+  const [fb, setFb] = useState(false); const [wn, setWn] = useState(false);
+  const [seenWn, setSeenWn] = useState(() => { try { return localStorage.getItem("corebase.wn") === RELEASE; } catch { return true; } });
   const toggle = () => { const v = !collapsed; setCollapsed(v); try { localStorage.setItem("corebase.nav", v ? "c" : ""); } catch { /* */ } };
   return html`<div class=${"shell" + (collapsed ? " collapsed" : "")}>
     <nav class="sidebar" aria-label="Main">
@@ -60,8 +87,8 @@ function Shell({ user, onLogout, children, path }) {
     <header class="topbar">
       <button class="iconbtn" aria-label="Collapse menu" onClick=${toggle}><${Icon} name="menu" /></button>
       <span class="spacer"></span>
-      <button class="iconbtn" aria-label="Notifications" title="Notifications" onClick=${() => navigate("/events")}><${Icon} name="bell" /></button>
-      <button class="iconbtn" aria-label="What's New" title="What's New" onClick=${() => toast("What's New: CoreBase POC — drill holes, interval logging, import and export.")}><${Icon} name="gift" /></button>
+      <${Bell} />
+      <button class="iconbtn" aria-label="What's New" title="What's New" onClick=${() => setWn(true)}><${Icon} name="gift" />${!seenWn && html`<span class="dot"></span>`}</button>
       <${Menu} items=${[{ label: "Account", icon: "user", onClick: () => navigate("/account") },
         user.isAdmin && { label: "Settings", icon: "cog", onClick: () => navigate("/configuration") }, "-",
         { label: "Logout", icon: "logout", onClick: onLogout }]}
@@ -72,6 +99,7 @@ function Shell({ user, onLogout, children, path }) {
     <main class="main">${children}</main>
     <footer class="footer">© ${new Date().getFullYear()} CoreBase · build ${user.build || "local"}</footer>
     ${fb && html`<${Feedback} onClose=${() => setFb(false)} />`}
+    ${wn && html`<${WhatsNew} build=${user.build} onClose=${() => { setWn(false); setSeenWn(true); try { localStorage.setItem("corebase.wn", RELEASE); } catch { /* */ } }} />`}
   </div>`;
 }
 
