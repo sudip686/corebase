@@ -11,15 +11,16 @@ const SUGGESTIONS = [
 
 // ---------------------------------------------------------------- tiny markdown → vnodes (no innerHTML)
 function inline(text, holes) {
-  const out = []; const re = /(\*\*[^*]+\*\*|`[^`]+`|\b[A-Za-z][A-Za-z0-9]{0,7}-[A-Za-z0-9]{1,8}\b)/g; let last = 0, m;
+  const out = []; const re = /(\*\*[^*]+\*\*|`[^`]+`|\[?\b[A-Za-z][A-Za-z0-9]{0,7}-[A-Za-z0-9]{1,8}\b\]?)/g; let last = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    const t = m[0];
+    let t = m[0];
+    if (/^\[.*\]$/.test(t) && holes?.[t.slice(1, -1)]) t = t.slice(1, -1);
     if (t.startsWith("**")) out.push(html`<b>${t.slice(2, -2)}</b>`);
     else if (t.startsWith("`")) out.push(html`<code>${t.slice(1, -1)}</code>`);
     else if (holes?.[t]) out.push(html`<a href=${"#/holes/" + holes[t].id}>${t}</a>`);
     else out.push(t);
-    last = m.index + t.length;
+    last = m.index + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));
   return out;

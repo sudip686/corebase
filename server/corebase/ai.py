@@ -99,6 +99,8 @@ def ping(cfg: dict) -> dict:
         if e.code in (502, 503, 504, 521, 522, 523, 524, 530):
             return {"online": False, "error": "model session not running"}
         return {"online": False, "error": f"HTTP {e.code}"}
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return {"online": False, "error": "model session not running"}
     except Exception as e:  # noqa: BLE001
         return {"online": False, "error": str(getattr(e, "reason", e))[:200]}
 
@@ -330,6 +332,23 @@ def t_assay_results(project=None, hole=None, analyte=None, min_value=None, sampl
 def t_qaqc_summary(project=None, dispatch=None, **_):
     p = _project(project)
     an = {a["id"]: a["code"] for a in g.db.all("SELECT * FROM analytes")}
+    ldl = {a["id"]: a["lower_dl"] for a in g.db.all("SELECT * FROM analytes")}
+    crms = {c["code"]: loads(c["certified"], {}) for c in g.db.all("SELECT code, certified FROM crms")}
+
+    def vs_expected(r) -> str:
+        v = _num(r["value"])
+        if v is None:
+            return ""
+        if r["sample_type"] == "STD":
+            c = crms.get(r["crm_code"] or "", {}).get(r["analyte_id"])
+            if c:
+                exp, sd = _num(c["expected"]), _num(c["sd"])
+                if exp is not None:
+                    side = "HIGH" if v > exp else "LOW"
+                    return f"{side}: expected {c['expected']} ± {c['sd']}" + (f", {abs((v - exp) / sd):.1f} SD off" if sd else "")
+        if r["sample_type"] == "BLK" and ldl.get(r["analyte_id"]):
+            return f"HIGH: blank should be ≤ {5 * _num(ldl[r['analyte_id']])}"
+        return ""
     ds = g.db.all("SELECT * FROM dispatches WHERE project_id = ? ORDER BY number", [p["id"]])
     if dispatch:
         ds = [d for d in ds if d["number"].lower() == str(dispatch).lower()]
@@ -346,7 +365,7 @@ def t_qaqc_summary(project=None, dispatch=None, **_):
             counts.setdefault(k, {})
             counts[k][r["status"]] = counts[k].get(r["status"], 0) + 1
             if r["status"] in ("failed", "warning"):
-                failed.append([r["hole_number"], r["sample_id"], k, r["crm_code"] or "", r["value"], r["status"]])
+                failed.append([r["hole_number"], r["sample_id"], k, r["crm_code"] or "", r["value"], r["status"], vs_expected(r)])
                 if r["status"] == "failed":
                     holes[r["hole_number"]] = holes.get(r["hole_number"], 0) + 1
         failed.sort(key=lambda x: (x[5] != "failed", x[0] or "", x[1]))
@@ -354,7 +373,7 @@ def t_qaqc_summary(project=None, dispatch=None, **_):
         out.append({"dispatch": d["number"], "status": d["status"], "laboratory": d["laboratory"], "samples": n,
                     "result_counts_by_type_and_analyte": counts,
                     "holes_with_failed_qc": dict(sorted(holes.items(), key=lambda kv: kv[0] or "")),
-                    "failed_or_warning_columns": ["hole", "sample", "type analyte", "crm", "value", "status"],
+                    "failed_or_warning_columns": ["hole", "sample", "type analyte", "crm", "value", "status", "vs expected"],
                     "failed_or_warning": failed[:40], "failed_or_warning_total": len(failed)})
     undispatched = None
     try:

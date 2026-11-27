@@ -155,3 +155,5 @@ def test_qaqc_summary_lists_affected_holes(loaded, api, app):
     q = tool(api, "qaqc_summary", project="Regression")["dispatches"][0]
     assert sum(q["holes_with_failed_qc"].values()) == EXP["auStatus"]["STD"]["failed"] + EXP["auStatus"]["BLK"]["failed"]
     assert len(json.dumps(q)) < 6000
+    std = next(x for x in q["failed_or_warning"] if x[2] == "STD Au" and x[5] == "failed")
+    assert std[6].startswith("HIGH: expected 1.0")
