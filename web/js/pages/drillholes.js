@@ -2,7 +2,7 @@
 import { MapView } from "./coords.js";
 import { DispatchList } from "./sampling.js";
 import { html, useState, useEffect, useRef, api, useLoad, Loading, ErrorBox, Icon, Pager, Search, PageHead, Panel, Section, Menu, Modal, Field,
-  TypedDelete, Empty, fmtDate, fmtDateTime, initials, navigate, toast, toastError, STATUS, STATE, useSort } from "../lib.js";
+  TypedDelete, Empty, fmtDate, fmtDateTime, initials, navigate, toast, toastError, STATUS, STATE, useSort, session } from "../lib.js";
 
 export async function watchJob(job, label) {
   // MX: no automatic download — the toast points to the Jobs page, where the file is downloaded (OBS-070)
@@ -41,7 +41,7 @@ export function DestinationPicker({ value, onChange }) {
 export function GridSelect({ value, onChange }) {
   const grids = useLoad(() => api.get("/grids"), []);
   return html`<select value=${value} onChange=${(e) => onChange(e.target.value)}><option value="default">Activity Default</option>
-    ${(grids.data?.items || []).map((x) => html`<option value=${x.id}>${x.name}</option>`)}</select>`;
+    ${(grids.data?.items || []).map((x) => html`<option key=${x.id} value=${x.id}>${x.name}</option>`)}</select>`;
 }
 
 const INCLUDES = [["includeSystemFields", "Include system fields"], ["includeId", "Include ID column"], ["includeFiles", "Include files"],
@@ -58,30 +58,36 @@ export function ExportOptions({ count, projectId, onClose, onExport, templateId 
     <div class="muted">${count} drill hole${count === 1 ? "" : "s"} selected</div>
     <${Field} label="Destination" required><${DestinationPicker} value=${o.destinations} onChange=${(v) => set({ destinations: v })} /></${Field}>
     <${Field} label="Grid"><${GridSelect} value=${o.grid} onChange=${(v) => set({ grid: v })} /></${Field}>
-    <${Field} label="File Encoding"><select value=${o.encoding} onChange=${(e) => set({ encoding: e.target.value })}>${Object.entries(ENCODINGS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></${Field}>
-    <${Field} label="Date Format"><select value=${o.dateFormat} onChange=${(e) => set({ dateFormat: e.target.value })}>${Object.entries(DATE_FORMATS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select>
+    <${Field} label="File Encoding"><select value=${o.encoding} onChange=${(e) => set({ encoding: e.target.value })}>${Object.entries(ENCODINGS).map(([k, v]) => html`<option key=${k} value=${k}>${v}</option>`)}</select></${Field}>
+    <${Field} label="Date Format"><select value=${o.dateFormat} onChange=${(e) => set({ dateFormat: e.target.value })}>${Object.entries(DATE_FORMATS).map(([k, v]) => html`<option key=${k} value=${k}>${v}</option>`)}</select>
       <span class="small muted">Preview: ${datePreview(o.dateFormat)}</span></${Field}>
-    <${Field} label="CSV Quoting"><select value=${o.quoting} onChange=${(e) => set({ quoting: e.target.value })}>${Object.entries(QUOTING).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></${Field}>
+    <${Field} label="CSV Quoting"><select value=${o.quoting} onChange=${(e) => set({ quoting: e.target.value })}>${Object.entries(QUOTING).map(([k, v]) => html`<option key=${k} value=${k}>${v}</option>`)}</select></${Field}>
     ${INCLUDES.map(([k, l]) => html`<label class="check" key=${k}><input type="checkbox" checked=${o[k]} onChange=${(e) => set({ [k]: e.target.checked })} /> ${l}</label>`)}
   </${Modal}>`;
 }
 
 export function ExportButton({ projectId, onOptions, onTemplate, cls = "btn" }) {
-  // Export ▾ → Export Options… or one of the project's export templates (AT-HOLE-02)
+  // OBS-069: split button — "Export" opens Export Options, ▾ lists the project's export templates (disabled when none)
   const tpls = useLoad(() => (projectId ? api.get(`/export-templates?projectId=${projectId}&size=100`) : Promise.resolve({ items: [] })), [projectId]);
-  const items = [{ label: "Export Options…", onClick: onOptions }, ...((tpls.data?.items || []).length ? ["-"] : []),
-    ...(tpls.data?.items || []).map((t) => ({ label: t.name, onClick: () => onTemplate(t.id) }))];
-  return html`<${Menu} left items=${items} trigger=${(t) => html`<button class=${cls} onClick=${(e) => { e.stopPropagation(); t(); }}><${Icon} name="download" />Export ▾</button>`} />`;
+  const list = tpls.data?.items || [];
+  return html`<span class="splitbtn"><button class=${cls} onClick=${onOptions}><${Icon} name="download" />Export</button>
+    <${Menu} left items=${list.map((t) => ({ label: t.name, onClick: () => onTemplate(t.id) }))}
+      trigger=${(t) => html`<button class=${cls + " split"} aria-label="Export with a template" title=${list.length ? "Export with a template" : "No export templates in this project"}
+        disabled=${!list.length} onClick=${(e) => { e.stopPropagation(); t(); }}><${Icon} name="chevd" size="14" /></button>`} /></span>`;
 }
 
 export function ChangeState({ holes, onClose, onDone }) {
   const cur = holes.length === 1 ? holes[0].state : null;
-  const options = Object.keys(STATE).filter((k) => k !== cur);
+  // C20 / Q-010: only administrators can move a hole out of Locked or Archived
+  const admin = !!session.user?.isAdmin, frozen = holes.some((h) => h.state !== "active");
+  const options = Object.keys(STATE).filter((k) => k !== cur && (admin || !frozen));
   const [state, setState] = useState(options[0]);
+  if (!options.length) return html`<${Modal} title="Change State" icon="state" onClose=${onClose} footer=${html`<button class="btn primary" onClick=${onClose}>OK</button>`}>
+    <div>Only an administrator can change the state of a locked or archived drill hole.</div></${Modal}>`;
   const go = () => api.post("/holes/state", { holeIds: holes.map((h) => h.id), state }).then(() => { toast(`State changed to ${STATE[state]}`); onDone(); onClose(); }, toastError);
   return html`<${Modal} title="Change State" icon="state" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" onClick=${go}>Change</button>`}>
     <div>${holes.length === 1 ? html`<b>${holes[0].holeNumber}</b> is set to ${cur.toUpperCase()}` : `${holes.length} drill holes selected`}</div>
-    <${Field} label="New State"><select value=${state} onChange=${(e) => setState(e.target.value)}>${options.map((k) => html`<option value=${k}>${k.toUpperCase()}</option>`)}</select></${Field}>
+    <${Field} label="New State"><select value=${state} onChange=${(e) => setState(e.target.value)}>${options.map((k) => html`<option key=${k} value=${k}>${k.toUpperCase()}</option>`)}</select></${Field}>
   </${Modal}>`;
 }
 
@@ -91,10 +97,10 @@ export function CloneHole({ hole, tables: activityTables, onClose, onDone }) {
   const go = async () => { setBusy(true); try { const h = await api.post(`/holes/${hole.id}/clone`, { tableIds: sel, cloneFiles: files, ...(num.trim() ? { holeNumber: num.trim() } : {}) }); toast(`Cloned to ${h.holeNumber}`); onClose(); onDone(h); } catch (e) { toastError(e); setBusy(false); } };
   return html`<${Modal} title="Clone" icon="copy" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${busy} onClick=${go}>Clone</button>`}>
     <div>Select the tables you'd like to include from <b>${hole.holeNumber}</b> in the cloned drill hole</div>
-    <${Field} label=${"Select Tables" + (sel.length > 1 ? " (Multiple)" : "")}>${tables.map((t) => html`<label class="check"><input type="checkbox" checked=${sel.includes(t.id)}
+    <${Field} label=${"Select Tables" + (sel.length > 1 ? " (Multiple)" : "")}>${tables.map((t) => html`<label key=${t.id} class="check"><input type="checkbox" checked=${sel.includes(t.id)}
       onChange=${(e) => setSel(e.target.checked ? [...sel, t.id] : sel.filter((x) => x !== t.id))} />${t.name}</label>`)}${!tables.length && html`<span class="muted small">No tables in this activity.</span>`}</${Field}>
     <label class="check"><input type="checkbox" checked=${files} onChange=${(e) => setFiles(e.target.checked)} />Clone files</label>
-    <${Field} label="New Hole Number"><input placeholder="Next number (automatic)" value=${num} onInput=${(e) => setNum(e.target.value)} /></${Field}>
+    <${Field} label="New Hole Number"><input placeholder="Leave empty: next number, or “-copy” when numbers are manual" value=${num} onInput=${(e) => setNum(e.target.value)} /></${Field}>
   </${Modal}>`;
 }
 
@@ -117,7 +123,7 @@ function CreateHole({ project, onClose }) {
   const act = project.activities.find((a) => a.id === activityId); const manual = act && act.auto_increment === false;
   const go = async () => { setBusy(true); try { const h = await api.post(`/projects/${project.id}/holes`, { activityId, ...(manual ? { holeNumber: num.trim() } : {}) }); onClose(); navigate(`/holes/${h.id}`); } catch (e) { toastError(e); setBusy(false); } };
   return html`<${Modal} title="Create Drill Hole" icon="plus" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!activityId || busy || (manual && !num.trim())} onClick=${go}>Create</button>`}>
-    ${project.activities.length ? html`<${Field} label="Activity" required><select value=${activityId} onChange=${(e) => setA(e.target.value)}>${project.activities.map((a) => html`<option value=${a.id}>${a.name}</option>`)}</select></${Field}>
+    ${project.activities.length ? html`<${Field} label="Activity" required><select value=${activityId} onChange=${(e) => setA(e.target.value)}>${project.activities.map((a) => html`<option key=${a.id} value=${a.id}>${a.name}</option>`)}</select></${Field}>
       ${manual && html`<${Field} label="Hole Number" required><input autofocus value=${num} onInput=${(e) => setNum(e.target.value)} onKeyDown=${(e) => { if (e.key === "Enter" && num.trim()) go(); }} /></${Field}>`}`
       : html`<div class="notice">This project has no activities. An administrator must add one in Site Settings → Projects.</div>`}
   </${Modal}>`;
@@ -131,14 +137,14 @@ function MappingStep({ preview, mapping, setMapping }) {
     const isInterval = target && target.kind === "interval", isDepth = target && target.kind === "depth";
     const special = new Set([m.holeColumn, ...(isInterval ? [m.fromColumn, m.toColumn] : isDepth ? [m.fromColumn] : [])]);
     const col = (label, key) => html`<${Field} label=${label} required><select value=${m[key] || ""} onChange=${(e) => set({ [key]: e.target.value })}>
-      <option value="">Choose…</option>${f.columns.map((c) => html`<option value=${c}>${c}</option>`)}</select></${Field}>`;
+      <option value="">Choose…</option>${f.columns.map((c) => html`<option key=${c} value=${c}>${c}</option>`)}</select></${Field}>`;
     return html`<div class="section-block"><div class="row"><${Icon} name="file" /><b>${f.name}</b><span class="small muted">${f.rowCount} rows</span><span class="spacer"></span>
       <select aria-label=${"Target for " + f.name} value=${m.target} onChange=${(e) => set({ target: e.target.value })}>
-        <option value="skip">Skip this file</option>${preview.targets.map((t) => html`<option value=${t.id}>${t.kind === "header" ? "Header: " : "Table: "}${t.name}</option>`)}</select></div>
+        <option value="skip">Skip this file</option>${preview.targets.map((t) => html`<option key=${t.id} value=${t.id}>${t.kind === "header" ? "Header: " : "Table: "}${t.name}</option>`)}</select></div>
       ${f.error && html`<div class="errbox" style="margin-top:6px">${f.error}</div>`}
       ${m.target !== "skip" && target && html`<div class="row" style="margin-top:8px;gap:12px">${col("HoleID column", "holeColumn")}${isInterval && col("From column", "fromColumn")}${isInterval && col("To column", "toColumn")}${isDepth && col("Depth column", "fromColumn")}</div>
         <table class="deflist" style="margin-top:8px"><thead><tr><th>CSV column</th><th>Sample</th><th>Import into</th></tr></thead><tbody>
-          ${f.columns.filter((c) => !special.has(c)).map((c) => html`<tr><td>${c}</td><td class="muted small">${f.sample[0]?.[f.columns.indexOf(c)] ?? ""}</td>
+          ${f.columns.filter((c) => !special.has(c)).map((c) => html`<tr key=${c.id ?? c.code ?? c.value ?? c.name}><td>${c}</td><td class="muted small">${f.sample[0]?.[f.columns.indexOf(c)] ?? ""}</td>
             <td><select aria-label=${"Map " + c} value=${(m.columns || {})[c] || ""} onChange=${(e) => set({ columns: { ...(m.columns || {}), [c]: e.target.value } })}>${opts(target.fields, (m.columns || {})[c])}</select></td></tr>`)}</tbody></table>`}
     </div>`; })}</div>`;
 }
@@ -149,7 +155,7 @@ function loadPresets(activityId) { try { return JSON.parse(localStorage.getItem(
 function ImportDialog({ project, onClose, onDone }) {
   const [files, setFiles] = useState([]); const [over, setOver] = useState(false); const [activityId, setA] = useState(project.activities[0]?.id || "");
   const [step, setStep] = useState(1); const [preview, setPreview] = useState(null); const [mapping, setMapping] = useState({});
-  const [existing, setExisting] = useState("update"); const [busy, setBusy] = useState(false); const [savePreset, setSavePreset] = useState(true);
+  const [existing, setExisting] = useState("create_only"); const [busy, setBusy] = useState(false); const [savePreset, setSavePreset] = useState(true);
   const input = useRef();
   const add = (list) => setFiles((f) => [...f, ...[...list].filter((x) => /\.(csv|xlsx)$/i.test(x.name))]);
   const form = () => { const fd = new FormData(); fd.append("activityId", activityId); files.forEach((f) => fd.append("files", f)); return fd; };
@@ -164,7 +170,8 @@ function ImportDialog({ project, onClose, onDone }) {
       // the mapping step only appears when a file or column could not be matched.
       const m = Object.fromEntries(p.files.map((f) => { const pre = presets[signature(f.columns)]; return [f.name, pre || f.mapping || { target: "skip" }]; }));
       const clean = p.files.every((f) => !f.error && m[f.name]?.target && m[f.name].target !== "skip" && Object.values(m[f.name].columns || {}).every((v) => v !== ""));
-      if (clean) { setBusy(false); return go(m, p); }
+      // C3: never replace existing holes' rows without showing the "Existing drill holes" choice
+      if (clean && !(p.existingHoles || []).length) { setBusy(false); return go(m, p); }
       setStep(2);
     }
     catch (e) { toastError(e); } finally { setBusy(false); }
@@ -183,17 +190,18 @@ function ImportDialog({ project, onClose, onDone }) {
     ${step === 1 ? html`
     <div class="row"><${Field} label="Type"><select disabled><option>Drill hole</option></select></${Field}>
       <${Field} label="Project"><select disabled><option>${project.name}</option></select></${Field}>
-      <${Field} label="Activity" required><select value=${activityId} onChange=${(e) => setA(e.target.value)}>${project.activities.map((a) => html`<option value=${a.id}>${a.name}</option>`)}</select></${Field}></div>
+      <${Field} label="Activity" required><select value=${activityId} onChange=${(e) => setA(e.target.value)}>${project.activities.map((a) => html`<option key=${a.id} value=${a.id}>${a.name}</option>`)}</select></${Field}></div>
     <div class=${"dropzone" + (over ? " over" : "")} onDragOver=${(e) => { e.preventDefault(); setOver(true); }} onDragLeave=${() => setOver(false)}
       onDrop=${(e) => { e.preventDefault(); setOver(false); add(e.dataTransfer.files); }}>
       <${Icon} name="upload" size="28" /><div>Drag & Drop CSV file(s) here or <a onClick=${() => input.current.click()}>browse</a>.</div>
       <input ref=${input} type="file" accept=".csv,.xlsx" multiple hidden onChange=${(e) => add(e.target.files)} /></div>
-    ${files.length > 0 && html`<div>${files.map((f, i) => html`<div class="row small"><${Icon} name="file" />${f.name}<span class="muted">${(f.size / 1024).toFixed(1)} KB</span>
+    ${files.length > 0 && html`<div>${files.map((f, i) => html`<div class="row small" key=${f.name + i}><${Icon} name="file" />${f.name}<span class="muted">${(f.size / 1024).toFixed(1)} KB</span>
       <button class="iconbtn" aria-label="Remove" onClick=${() => setFiles(files.filter((_, j) => j !== i))}><${Icon} name="x" size="14" /></button></div>`)}</div>`}
     <div class="small muted">Nothing is imported if any row has an error — download the import log from Events → Jobs. If a file or column can't be matched you'll be asked how to map it.</div>`
-    : html`<${MappingStep} preview=${preview} mapping=${mapping} setMapping=${setMapping} />
+    : html`${(preview.existingHoles || []).length > 0 && html`<div class="notice warn">${preview.existingHoles.length} drill hole${preview.existingHoles.length === 1 ? "" : "s"} already exist${preview.existingHoles.length === 1 ? "s" : ""}: ${preview.existingHoles.slice(0, 8).join(", ")}${preview.existingHoles.length > 8 ? "…" : ""}. Choose below what happens to them.</div>`}
+      <${MappingStep} preview=${preview} mapping=${mapping} setMapping=${setMapping} />
       <${Field} label="Existing drill holes"><select value=${existing} onChange=${(e) => setExisting(e.target.value)}>
-        <option value="update">Update them (header values merged, table rows replaced)</option><option value="create_only">Stop the import if a hole already exists</option></select></${Field}>
+        <option value="create_only">Stop the import if a hole already exists</option><option value="update">Update them (header values merged, table rows of the imported tables replaced)</option></select></${Field}>
       <label class="check"><input type="checkbox" checked=${savePreset} onChange=${(e) => setSavePreset(e.target.checked)} />Save mapping as preset (reused for files with the same columns)</label>`}
   </${Modal}>`;
 }
@@ -206,11 +214,11 @@ const BASE_FILTERS = [
   { field: "hasCoordinates", label: "Has coordinates", kind: "bool" }];
 
 function FilterValue({ def, value, onChange, users, lists }) {
-  if (def.kind === "status") return html`<select value=${value || "new"} onChange=${(e) => onChange(e.target.value)}>${Object.entries(STATUS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select>`;
-  if (def.kind === "user") return html`<select value=${value || ""} onChange=${(e) => onChange(e.target.value)}><option value="">Choose…</option>${users.map((u) => html`<option value=${u.id}>${u.name}</option>`)}</select>`;
+  if (def.kind === "status") return html`<select value=${value || "new"} onChange=${(e) => onChange(e.target.value)}>${Object.entries(STATUS).map(([k, v]) => html`<option key=${k} value=${k}>${v}</option>`)}</select>`;
+  if (def.kind === "user") return html`<select value=${value || ""} onChange=${(e) => onChange(e.target.value)}><option value="">Choose…</option>${users.map((u) => html`<option key=${u.id} value=${u.id}>${u.name}</option>`)}</select>`;
   if (def.kind === "bool" || def.type === "checkbox") return html`<select value=${value ? "1" : "0"} onChange=${(e) => onChange(e.target.value === "1")}><option value="1">Yes</option><option value="0">No</option></select>`;
   if (def.kind === "dates") return html`<span class="row"><input type="date" aria-label="From date" value=${value?.from || ""} onInput=${(e) => onChange({ ...(value || {}), from: e.target.value })} />–<input type="date" aria-label="To date" value=${value?.to || ""} onInput=${(e) => onChange({ ...(value || {}), to: e.target.value })} /></span>`;
-  if (def.type === "list") return html`<select value=${value || ""} onChange=${(e) => onChange(e.target.value)}><option value="">Choose…</option>${(lists[def.list_id] || []).map((o) => html`<option value=${o.value}>${o.value}</option>`)}</select>`;
+  if (def.type === "list") return html`<select value=${value || ""} onChange=${(e) => onChange(e.target.value)}><option value="">Choose…</option>${(lists[def.list_id] || []).map((o) => html`<option key=${o.value} value=${o.value}>${o.value}</option>`)}</select>`;
   return html`<input value=${value || ""} placeholder="Contains" onInput=${(e) => onChange(e.target.value)} />`;
 }
 
@@ -227,7 +235,7 @@ function FilterPopover({ project, filters, onApply }) {
   const setExtra = (i, p) => setF({ ...f, extra: extra.map((x, j) => (j === i ? { ...x, ...p } : x)) });
   return html`<span class="menu-wrap"><button class="btn" onClick=${() => setOpen(!open)}><${Icon} name="filter" />Filter<${Icon} name="chevd" size="14" /></button>
     ${open && html`<div class="menu" style="width:340px;padding:12px;display:flex;flex-direction:column;gap:10px">
-      <${Field} label="Activities"><select value=${f.activityId} onChange=${(e) => setF({ ...f, activityId: e.target.value })}><option value="">All</option>${project.activities.map((a) => html`<option value=${a.id}>${a.name}</option>`)}</select></${Field}>
+      <${Field} label="Activities"><select value=${f.activityId} onChange=${(e) => setF({ ...f, activityId: e.target.value })}><option value="">All</option>${project.activities.map((a) => html`<option key=${a.id} value=${a.id}>${a.name}</option>`)}</select></${Field}>
       <${Field} label="State"><div class="fake-input">${f.states.length > 1 ? "Multiple" : f.states.length ? STATE[f.states[0]] : "None"}</div>${Object.entries(STATE).map(([k, v]) => html`<label class="check"><input type="checkbox" checked=${f.states.includes(k)} onChange=${() => toggleState(k)} />${v}</label>`)}</${Field}>
       ${extra.map((x, i) => { const def = defs.find((d) => d.field === x.field) || { label: x.field, kind: "text" }; return html`<${Field} label=${def.label}><div class="row">
         ${def.kind === "header" && def.type !== "checkbox" && html`<select aria-label="Condition" value=${x.op || ""} onChange=${(e) => setExtra(i, { op: e.target.value })}><option value="">is</option><option value="empty">is empty</option><option value="notEmpty">is not empty</option></select>`}
@@ -248,7 +256,7 @@ function AssignModal({ holes, project, onClose, onDone }) {
   const go = (userId) => api.post("/holes/assign", { holeIds: holes.map((h) => h.id), userId }).then(() => { toast(userId ? "Assigned" : "Unassigned"); onDone(); onClose(); }, toastError);
   return html`<${Modal} title="Assign" icon="user" onClose=${onClose} footer=${html`<button class="btn text" onClick=${() => go(null)}>Unassign</button><span class="spacer"></span><button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!uid} onClick=${() => go(uid)}>Assign</button>`}>
     <div>${holes.length === 1 ? html`Assign <b>${holes[0].holeNumber}</b> to a user.` : `Assign ${holes.length} drill holes to a user.`} Only the assignee (and administrators) can edit an assigned hole.</div>
-    <${Field} label="User"><select value=${uid} onChange=${(e) => setUid(e.target.value)}><option value="">Choose…</option>${editors.map((m) => html`<option value=${m.id}>${m.name}</option>`)}</select></${Field}>
+    <${Field} label="User"><select value=${uid} onChange=${(e) => setUid(e.target.value)}><option value="">Choose…</option>${editors.map((m) => html`<option key=${m.id} value=${m.id}>${m.name}</option>`)}</select></${Field}>
     ${!editors.length && html`<div class="small muted">Add editors to this project in Site Settings → Projects.</div>`}
   </${Modal}>`;
 }
@@ -265,8 +273,8 @@ export function HoleProperties({ hole, project, actions = [], onExport, onTempla
   const tables = act?.tables || [];
   return html`<div class="contents"><${Section} title="Map View"><${MapView} hole=${hole} /></${Section}>
     <${Section} title=${hole.holeNumber}><dl>
-      <dt>Related Events</dt><dd><a onClick=${() => setShowEv(!showEv)}>View</a></dd>
-      <dt>Related Posts</dt><dd><a onClick=${() => setShowPosts(!showPosts)}>View</a></dd>
+      <dt>Related Events</dt><dd><a href=${`#/events?tab=events&holeId=${hole.id}`}>View</a> <a class="small" onClick=${() => setShowEv(!showEv)}>${showEv ? "Hide" : "Preview"}</a></dd>
+      <dt>Related Posts</dt><dd><a href=${`#/events?tab=posts&holeId=${hole.id}`}>View</a> <a class="small" onClick=${() => setShowPosts(!showPosts)}>${showPosts ? "Hide" : "Preview"}</a></dd>
       <dt>Created By</dt><dd>${hole.createdBy}</dd><dt>Created On</dt><dd>${fmtDateTime(hole.createdOn)}</dd>
       <dt>Modified By</dt><dd>${hole.modifiedBy}</dd><dt>Modified On</dt><dd>${fmtDateTime(hole.modifiedOn)}</dd></dl>
       ${showEv && html`<div class="related">${(ev?.items || []).map((e) => html`<div key=${e.id}><b>${e.description}</b><div class="muted small">${e.user} · ${fmtDateTime(e.date)}</div></div>`)}

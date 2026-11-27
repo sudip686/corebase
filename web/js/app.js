@@ -1,5 +1,5 @@
 // App shell: sidebar, top bar, footer, hash router.
-import { html, render, useState, useEffect, Icon, Menu, Modal, Toasts, Field, api, session, navigate, useRoute, toast, toastError, fmtDateTime } from "./lib.js";
+import { html, render, useState, useEffect, Icon, Menu, Modal, Toasts, Field, api, session, navigate, useRoute, toast, toastError, fmtDateTime, Empty } from "./lib.js";
 import { HomePage } from "./pages/home.js";
 import { ProjectsPage } from "./pages/projects.js";
 import { DrillHolesPage } from "./pages/drillholes.js";
@@ -116,6 +116,10 @@ function route(path, query, user) {
   if ((m = path.match(/^\/projects\/([^/]+)\/drillhole\/([^/]+)\/view\/([^/]+)$/))) return html`<${HolePage} key=${m[2]} holeId=${m[2]} sheet=${m[3]} user=${user} />`;
   if ((m = path.match(/^\/projects\/([^/]+)\/drillhole\/([^/]+)$/))) return html`<${HolePage} key=${m[2]} holeId=${m[2]} sheet=${query.sheet || "header"} user=${user} />`;
   if ((m = path.match(/^\/projects\/([^/]+)\/sample-dispatch$/))) return html`<${DrillHolesPage} key=${m[1]} projectId=${m[1]} tab="dispatch" user=${user} />`;
+  if ((m = path.match(/^\/configuration\/sampling-config\/([^/]+)/))) {   // C23
+    const tab = { "analysis-workflows": "workflows", "lab-services": "services", "reference-material": "crms", "sample-lists": "analytes", analytes: "analytes" }[m[1]] || "analytes";
+    return route("/configuration/sampling", { ...query, tab }, user);
+  }
   if ((m = path.match(MX_SETTINGS))) return route(`/configuration/${m[2]}${m[3] || ""}`, query, user);
   if (path === "/home" || path === "/") return html`<${HomePage} user=${user} />`;
   if (path === "/projects") return html`<${ProjectsPage} user=${user} />`;
@@ -125,11 +129,12 @@ function route(path, query, user) {
   if ((m = path.match(/^\/dispatches\/([^/]+)$/))) return html`<${DispatchPage} key=${m[1]} id=${m[1]} tab=${query.tab || "samples"} user=${user} />`;
   if ((m = path.match(/^\/reporting\/reports\/([^/]+)$/))) return html`<${ReportEditor} key=${m[1]} id=${m[1]} />`;
   if ((m = path.match(/^\/reporting\/qaqc\/([^/]+)$/))) return html`<${QaqcChart} key=${m[1]} chart=${m[1]} />`;
-  if (path === "/events") return html`<${EventsPage} tab=${query.tab || "events"} user=${user} />`;
+  if (path === "/events") return html`<${EventsPage} tab=${query.tab || "events"} holeId=${query.holeId || ""} user=${user} />`;
   if (path.startsWith("/data")) return html`<${ExportTemplatesPage} path=${path} />`;
   if (path.startsWith("/reporting")) return html`<${ReportingPage} tab=${query.tab || "qaqc"} />`;
   if (path === "/account") return html`<${AccountPage} user=${user} />`;
-  if (path.startsWith("/configuration")) return user.isAdmin ? html`<${SettingsRouter} path=${path} query=${query} user=${user} />` : html`<${NotFound} />`;
+  if (path.startsWith("/configuration")) return user.isAdmin ? html`<${SettingsRouter} path=${path} query=${query} user=${user} />`
+    : html`<div class="page-body"><${Empty} icon="alert" title="Administrators only" text="Site Settings can only be opened by an administrator." /></div>`;
   return html`<${NotFound} />`;
 }
 

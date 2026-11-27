@@ -41,8 +41,15 @@ def make_token(user_id: str, token_version: int = 0) -> str:
 DOWNLOAD_TTL = 60
 
 
+def is_download_path(path: str) -> bool:
+    """Only file and CSV/list export routes can be opened with a ?dl= token."""
+    import re
+    return bool(re.fullmatch(r"/api/files/[\w-]+|/api/[\w/-]+\.csv|/api/[\w/-]+/export", path))
+
+
 def make_download_token(user: dict, path: str) -> str:
-    payload = {"sub": user["id"], "tv": int(user.get("token_version") or 0), "dl": path, "exp": int(time.time()) + DOWNLOAD_TTL}
+    payload = {"sub": user["id"], "tv": int(user.get("token_version") or 0), "typ": "dl", "dl": path,
+               "exp": int(time.time()) + DOWNLOAD_TTL}
     return jwt.encode(payload, current_app.config["SECRET_KEY"], algorithm="HS256")
 
 
@@ -51,7 +58,8 @@ def _user_from_download_token(tok: str) -> dict | None:
         payload = jwt.decode(tok, current_app.config["SECRET_KEY"], algorithms=["HS256"])
     except jwt.PyJWTError:
         return None
-    if payload.get("dl") != request.path or not isinstance(payload.get("sub"), str):
+    if payload.get("typ") != "dl" or payload.get("dl") != request.path or not isinstance(payload.get("sub"), str) \
+            or not is_download_path(request.path):
         return None
     user = g.db.one("SELECT * FROM users WHERE id = ? AND active = 1", [payload["sub"]])
     return user if user and int(payload.get("tv", 0)) == int(user.get("token_version") or 0) else None
@@ -77,8 +85,8 @@ def _user_from_token() -> dict | None:
         payload = jwt.decode(token, current_app.config["SECRET_KEY"], algorithms=["HS256"])
     except jwt.PyJWTError:
         return None
-    if not isinstance(payload.get("sub"), str):
-        return None
+    if not isinstance(payload.get("sub"), str) or "dl" in payload or payload.get("typ") == "dl":
+        return None  # C1: download tokens are never session tokens
     user = g.db.one("SELECT * FROM users WHERE id = ? AND active = 1", [payload["sub"]])
     if user and int(payload.get("tv", 0)) != int(user.get("token_version") or 0):
         return None  # password changed or sessions revoked since this token was issued

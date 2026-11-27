@@ -11,7 +11,7 @@ function NewTemplate({ onClose }) {
   useEffect(() => { if (!pid && projects.data?.items[0]) setPid(projects.data.items[0].id); }, [projects.data]);
   const go = () => api.post("/export-templates", { projectId: pid, name }).then((t) => { onClose(); navigate(`/data/export-templates/${t.id}`); }, toastError);
   return html`<${Modal} title="New Export Template" icon="file" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!pid || !name.trim()} onClick=${go}>Create</button>`}>
-    <${Field} label="Project" required><select value=${pid} onChange=${(e) => setPid(e.target.value)}>${(projects.data?.items || []).map((p) => html`<option value=${p.id}>${p.name}</option>`)}</select></${Field}>
+    <${Field} label="Project" required><select value=${pid} onChange=${(e) => setPid(e.target.value)}>${(projects.data?.items || []).map((p) => html`<option key=${p.id} value=${p.id}>${p.name}</option>`)}</select></${Field}>
     <${Field} label="Type" required><select disabled><option>Drill Hole</option></select></${Field}>
     <${Field} label="Name" required><input autofocus value=${name} onInput=${(e) => setName(e.target.value)} /></${Field}>
   </${Modal}>`;
@@ -29,7 +29,7 @@ function Collection() {
       <${Search} value=${q} onInput=${(v) => { setQ(v); setPage(1); }} /><button class="btn primary" onClick=${() => setModal("new")}><${Icon} name="plus" />New</button></div>
     <div class="card">${ld.error ? html`<${ErrorBox} error=${ld.error} />` : !ld.data ? html`<${Loading} />` : !items.length ? html`<${Empty} icon="file" title="No Export Templates Matched Your Search." text="There are no results for the search." />`
       : html`<table class="grid"><thead><tr>${th("name", "Name")}${th("description", "Description")}${th("projectName", "Project")}<th>Type</th>${th("createdOn", "Created On")}${th("modifiedOn", "Modified On")}<th class="menu"></th></tr></thead>
-        <tbody>${sortBy(items, sort.key, sort.dir).map((t) => html`<tr class=${focus === t.id ? "sel" : ""} onClick=${() => setFocus(t.id)}>
+        <tbody>${sortBy(items, sort.key, sort.dir).map((t) => html`<tr key=${t.id ?? t.code ?? t.value ?? t.name} class=${focus === t.id ? "sel" : ""} onClick=${() => setFocus(t.id)}>
           <td><a href=${"#/data/export-templates/" + t.id}>${t.name}</a> ${t.shared ? "" : html`<span class="badge">PRIVATE</span>`}</td><td>${t.description}</td><td>${t.projectName}</td>
           <td><span class="row"><${Icon} name="db" size="14" />Drill Hole</span></td><td>${fmtDate(t.createdOn)}</td><td>${fmtDate(t.modifiedOn)}</td>
           <td class="menu"><${Menu} items=${[{ label: "Edit", icon: "edit", onClick: () => navigate("/data/export-templates/" + t.id) },
@@ -56,11 +56,23 @@ function Editor({ id }) {
   const bundles = sources.data?.activities || [];
   const headerFields = bundles.flatMap((b) => b.header.fields).filter((f, i, a) => a.findIndex((x) => x.id === f.id) === i);
   const tables = bundles.flatMap((b) => b.tables).filter((t, i, a) => a.findIndex((x) => x.id === t.id) === i);
+  // OBS-024: merged "{Table}.{Column}" columns from other interval tables, and <sample_result_columns> on samples files
+  const extraFor = (src) => {
+    const t = tables.find((x) => x.id === src);
+    if (!t || t.rule_type !== "interval") return [];
+    return [...(t.special_type === "samples" ? [{ id: "<sample_result_columns>", name: "<sample_result_columns>", type: "grid" }] : []),
+      ...tables.filter((o) => o.id !== src && o.rule_type === "interval").flatMap((o) => o.columns.map((c) => ({ id: `${o.id}.${c.id}`, name: `${o.name}.${c.name}`, type: c.type })))];
+  };
   const defsFor = (src) => (src === "coordinates" ? [] : src === "header" ? headerFields : tables.find((t) => t.id === src)?.columns || []);
   const setFile = (i, p) => set({ files: d.files.map((f, j) => (j === i ? { ...f, ...p } : f)) });
   const dirty = JSON.stringify(d) !== JSON.stringify(ld.data);
   const save = async () => { setSaving(true); try { await api.put(`/export-templates/${id}`, d); toast("Export template saved"); ld.reload(); } catch (e) { toastError(e); } finally { setSaving(false); } };
   const addSource = (src, name) => set({ files: [...d.files, { name, source: src, columns: [] }] });
+  const dropCol = (i, from, to) => {   // OBS-024 drag handles
+    if (!from || from === to) return;
+    const cols = [...(allCols(d.files[i]) ? defsFor(d.files[i].source).map((x) => x.id) : d.files[i].columns)].filter((x) => x !== from);
+    cols.splice(cols.indexOf(to), 0, from); setFile(i, { columns: cols, allColumns: false });
+  };
   const moveCol = (i, c, dir) => { const cols = [...(allCols(d.files[i]) ? defsFor(d.files[i].source).map((x) => x.id) : d.files[i].columns)]; const k = cols.indexOf(c), j = k + dir; if (j < 0 || j >= cols.length) return; [cols[k], cols[j]] = [cols[j], cols[k]]; setFile(i, { columns: cols, allColumns: false }); };
   return html`<div class="page-body">
     <${PageHead} crumbs=${[{ label: "Export", href: "/data/export-templates" }, { label: "Export Templates", href: "/data/export-templates" }, { label: d.name }]} title=${d.name}
@@ -75,14 +87,17 @@ function Editor({ id }) {
       <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(e) => set({ description: e.target.value })} /></${Field}>
       <label class="check"><input type="checkbox" checked=${d.shared} onChange=${(e) => set({ shared: e.target.checked })} />Make shared template</label>
       <${Field} label="Destination" required><${DestinationPicker} value=${d.destinations || ["csv"]} onChange=${(v) => set({ destinations: v })} /></${Field}>
-      <${Field} label="File encoding"><select value=${d.encoding || "utf-8"} onChange=${(e) => set({ encoding: e.target.value })}>${Object.entries(ENCODINGS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></${Field}>
-      <${Field} label="CSV quoting"><select value=${d.quoting} onChange=${(e) => set({ quoting: e.target.value })}>${Object.entries(QUOTING).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></${Field}>
+      <${Field} label="File encoding"><select value=${d.encoding || "utf-8"} onChange=${(e) => set({ encoding: e.target.value })}>${Object.entries(ENCODINGS).map(([k, v]) => html`<option key=${k} value=${k}>${v}</option>`)}</select></${Field}>
+      <${Field} label="CSV quoting"><select value=${d.quoting} onChange=${(e) => set({ quoting: e.target.value })}>${Object.entries(QUOTING).map(([k, v]) => html`<option key=${k} value=${k}>${v}</option>`)}</select></${Field}>
       <${Field} label="Grid" required><${GridSelect} value=${d.grid || "default"} onChange=${(v) => set({ grid: v })} /></${Field}>
-      <${Field} label="Date Format"><select value=${d.dateFormat} onChange=${(e) => set({ dateFormat: e.target.value })}>${Object.entries(DATE_FORMATS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select>
+      <${Field} label="Date Format"><select value=${d.dateFormat} onChange=${(e) => set({ dateFormat: e.target.value })}>${Object.entries(DATE_FORMATS).map(([k, v]) => html`<option key=${k} value=${k}>${v}</option>`)}</select>
         <span class="small muted">Please specify the format that dates are stored in the CSV files. Preview: ${datePreview(d.dateFormat)}</span></${Field}>
       <div class="section-title">Export Options</div>
       <label class="check"><input type="checkbox" checked=${d.includeFiles} onChange=${(e) => set({ includeFiles: e.target.checked })} />Include files</label>
       <label class="check"><input type="checkbox" checked=${d.includeMetadata} onChange=${(e) => set({ includeMetadata: e.target.checked })} />Include metadata</label>
+      <label class="check"><input type="checkbox" checked=${d.includeChildFiles} onChange=${(e) => set({ includeChildFiles: e.target.checked })} />Include child table files</label>
+      <label class="check"><input type="checkbox" checked=${d.includeSystemFields} onChange=${(e) => set({ includeSystemFields: e.target.checked })} />Include system fields</label>
+      <label class="check"><input type="checkbox" checked=${d.includeId} onChange=${(e) => set({ includeId: e.target.checked })} />Include ID column</label>
     </div></div>
     <div class="card"><div class="card-body">
       <div class="row"><${Menu} left items=${[{ label: "Header", onClick: () => addSource("header", "Header") }, { label: "Coordinates", onClick: () => addSource("coordinates", "Coordinates") }, ...tables.map((t) => ({ label: t.name, onClick: () => addSource(t.id, t.name) }))]}
@@ -90,7 +105,7 @@ function Editor({ id }) {
         ${sources.loading && html`<span class="small muted">Loading tables…</span>`}
         ${!sources.loading && !bundles.length && html`<span class="small muted">This project has no activities yet.</span>`}</div>
       ${!d.files.length && html`<div class="muted small">No files yet — the default export (all tables, all columns) is used until you select tables.</div>`}
-      ${d.files.map((f, i) => { const defs = defsFor(f.source); const cols = allCols(f) ? defs.map((x) => x.id) : f.columns; const lab = f.labels || {};
+      ${d.files.map((f, i) => { const own = defsFor(f.source); const defs = [...own, ...extraFor(f.source)]; const cols = allCols(f) ? own.map((x) => x.id) : f.columns; const lab = f.labels || {};
         const relabel = (k, v) => setFile(i, { labels: { ...lab, [k]: v } });
         const keys = [["hole", "Hole Number"], ...(f.source === "coordinates" ? [["grid", "Grid"], ["x", "Easting"], ["y", "Northing"], ["z", "Elevation"]] :
           tables.find((t) => t.id === f.source)?.rule_type === "interval" ? [["from", "From"], ["to", "To"]] : tables.find((t) => t.id === f.source)?.rule_type === "depth" ? [["depth", "Depth"]] : [])];
@@ -99,13 +114,21 @@ function Editor({ id }) {
           <${Menu} items=${[{ label: "Remove file", icon: "trash", onClick: () => set({ files: d.files.filter((_, j) => j !== i) }) }]} /></div>
           ${keys.map(([k, n]) => html`<div class="row small" key=${k}><span class="muted" style="width:76px">${n}</span>
             <input aria-label=${`Label for ${n}`} placeholder=${n} value=${lab[k] || ""} onInput=${(e) => relabel(k, e.target.value)} /></div>`)}
-          ${cols.map((c) => { const def = defs.find((x) => x.id === c); return def && html`<div class="row small"><button class="iconbtn" aria-label="Move up" onClick=${() => moveCol(i, c, -1)}>▲</button><button class="iconbtn" aria-label="Move down" onClick=${() => moveCol(i, c, 1)}>▼</button>
-            <span class="muted" style="width:32px">${def.type === "numeric" ? "123" : def.type === "list" ? "≣" : "ABC"}</span>
+          ${cols.map((c) => { const def = defs.find((x) => x.id === c); return def && html`<div class="row small dragrow" key=${c}
+            onDragOver=${(e) => e.preventDefault()} onDrop=${(e) => { e.preventDefault(); dropCol(i, e.dataTransfer.getData("text/col"), c); }}>
+            <span class="drag" draggable="true" aria-hidden="true" title="Drag to reorder" onDragStart=${(e) => e.dataTransfer.setData("text/col", c)}>⠿</span><button class="iconbtn" aria-label="Move up" onClick=${() => moveCol(i, c, -1)}>▲</button><button class="iconbtn" aria-label="Move down" onClick=${() => moveCol(i, c, 1)}>▼</button>
+            <span class="muted" style="width:32px">${def.type === "numeric" ? "123" : def.type === "list" ? "≣" : def.type === "grid" ? "▦" : "ABC"}</span>
             <input aria-label=${`Label for ${def.name}`} placeholder=${def.name} value=${lab[c] || ""} onInput=${(e) => relabel(c, e.target.value)} /><span class="spacer"></span>
             <button class="iconbtn" aria-label="Remove column" onClick=${() => setFile(i, { columns: cols.filter((x) => x !== c), allColumns: false })}><${Icon} name="x" size="14" /></button></div>`; })}
           <${Menu} left items=${defs.filter((x) => !cols.includes(x.id)).map((x) => ({ label: x.name, onClick: () => setFile(i, { columns: [...cols, x.id], allColumns: false }) }))}
             trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Select Columns</button>`} /></div>`; })}
-    </div></div></div></div>`;
+    </div></div></div>
+    <div class="card" style="margin-top:12px"><div class="card-title">Properties</div><div class="card-body"><dl class="small">
+      <dt>Destination</dt><dd>${(d.destinations || ["csv"]).map((x) => (x === "csv" ? "CSV Files" : "Excel Files")).join(", ")}</dd>
+      <dt>File encoding</dt><dd>${ENCODINGS[d.encoding || "utf-8"]}</dd><dt>CSV quoting</dt><dd>${QUOTING[d.quoting] || d.quoting}</dd>
+      <dt>Date Format</dt><dd>${DATE_FORMATS[d.dateFormat] || d.dateFormat}</dd>
+      <dt>Options</dt><dd>${[["includeFiles", "Files"], ["includeMetadata", "Metadata"], ["includeChildFiles", "Child table files"], ["includeSystemFields", "System fields"], ["includeId", "ID column"]].filter(([k]) => d[k]).map(([, l]) => l).join(", ") || "None"}</dd>
+      <dt>Files</dt><dd>${d.files.length}</dd><dt>Shared</dt><dd>${d.shared ? "Yes" : "No"}</dd></dl></div></div></div>`;
 }
 
 export function ExportTemplatesPage({ path }) {

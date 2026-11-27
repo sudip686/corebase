@@ -1,6 +1,6 @@
 // SCR-40/41/42 Events · Posts · Jobs.
 import { PostsTab } from "./posts.js";
-import { html, useState, useEffect, api, useLoad, Loading, ErrorBox, Icon, Pager, Search, PageHead, Empty, Menu, fmtDateTime, initials, downloadFile, JOBSTATUS } from "../lib.js";
+import { html, useState, useEffect, api, useLoad, Loading, ErrorBox, Icon, Pager, Search, PageHead, Empty, Menu, fmtDateTime, initials, downloadFile, downloadCsv, JOBSTATUS } from "../lib.js";
 
 function useDebounced(v, ms = 250) {
   const [d, setD] = useState(v);
@@ -8,16 +8,18 @@ function useDebounced(v, ms = 250) {
   return d;
 }
 
-function EventsTab() {
+function EventsTab({ holeId = "" }) {
   const [page, setPage] = useState(1); const [size, setSize] = useState(20); const [q, setQ] = useState(""); const qd = useDebounced(q);
   const [flt, setFlt] = useState({ from: "", to: "" }); const [showF, setShowF] = useState(false); const [sel, setSel] = useState([]);
   useEffect(() => { setPage(1); }, [qd, flt]);
   useEffect(() => setSel([]), [qd, flt, page, size]);
-  const { data, error, loading } = useLoad(() => api.get(`/events?page=${page}&size=${size}&q=${encodeURIComponent(qd)}&from=${flt.from}&to=${flt.to}`), [page, size, qd, flt]);
+  const { data, error, loading } = useLoad(() => api.get(`/events?page=${page}&size=${size}&holeId=${holeId}&q=${encodeURIComponent(qd)}&from=${flt.from}&to=${flt.to}&tz=${new Date().getTimezoneOffset()}`), [page, size, qd, flt, holeId]);
   if (loading && !data) return html`<${Loading} />`;
   if (error) return html`<${ErrorBox} error=${error} />`;
   const items = data.items;
   return html`<div class="contents"><div class="toolbar"><${Pager} page=${page} size=${size} total=${data.total} onPage=${setPage} onSize=${(s) => { setSize(s); setPage(1); }} /><span class="spacer"></span>
+      ${sel.length > 0 && html`<span class="small">${sel.length} selected</span><button class="btn outline" onClick=${() => downloadCsv("events.csv", [["Date", "User", "Description", "Target"],
+        ...items.filter((e) => sel.includes(e.id)).map((e) => [e.date, e.user, e.description, e.targetPath || ""])])}><${Icon} name="download" />Export Selected</button>`}
       <${Search} value=${q} onInput=${setQ} /><button class=${"btn outline" + (flt.from || flt.to ? " on" : "")} onClick=${() => setShowF(!showF)}><${Icon} name="filter" />Filter</button></div>
     ${showF && html`<div class="card filterbar"><label>From <input type="date" value=${flt.from} onInput=${(e) => setFlt({ ...flt, from: e.target.value })} /></label>
       <label>To <input type="date" value=${flt.to} onInput=${(e) => setFlt({ ...flt, to: e.target.value })} /></label>
@@ -53,8 +55,8 @@ function JobsTab() {
           { label: "Download log", icon: "file", disabled: !j.logFileId, onClick: () => downloadFile(j.logFileId) }]} /></td></tr>`)}</tbody></table>`}</div></div>`;
 }
 
-export function EventsPage({ tab }) {
+export function EventsPage({ tab, holeId = "" }) {
   const tabs = [{ label: "Events", href: "/events?tab=events", active: tab === "events" }, { label: "Posts", href: "/events?tab=posts", active: tab === "posts" }, { label: "Jobs", href: "/events?tab=jobs", active: tab === "jobs" }];
   return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Events" }]} title="Events" tabs=${tabs} />
-    ${tab === "jobs" ? html`<${JobsTab} />` : tab === "posts" ? html`<${PostsTab} />` : html`<${EventsTab} />`}</div>`;
+    ${tab === "jobs" ? html`<${JobsTab} />` : tab === "posts" ? html`<${PostsTab} holeId=${holeId} />` : html`<${EventsTab} holeId=${holeId} />`}</div>`;
 }

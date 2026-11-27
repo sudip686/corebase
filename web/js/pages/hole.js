@@ -104,7 +104,7 @@ function MergeModal({ rows, onClose, onMerge }) {
   const [keep, setKeep] = useState(rows[0].id);
   return html`<${Modal} title="Merge Intervals" icon="rows" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" onClick=${() => { onMerge(keep); onClose(); }}>Merge Intervals</button>`}>
     <div>Select the interval that the final merged row will keep the data for. All other interval data will be removed.</div>
-    <${Field} label="Select Interval"><select value=${keep} onChange=${(e) => setKeep(e.target.value)}>${rows.map((r) => html`<option value=${r.id}>${r.from} - ${r.to}</option>`)}</select></${Field}>
+    <${Field} label="Select Interval"><select value=${keep} onChange=${(e) => setKeep(e.target.value)}>${rows.map((r) => html`<option key=${r.id} value=${r.id}>${r.from} - ${r.to}</option>`)}</select></${Field}>
   </${Modal}>`;
 }
 
@@ -119,7 +119,7 @@ function SplitModal({ row, onClose, onSplit }) {
 function CopyRowsModal({ tables, onClose, onCopy }) {
   const [src, setSrc] = useState(tables[0]?.id || "");
   return html`<${Modal} title="Copy Rows" icon="copy" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!src} onClick=${() => { onCopy(src); onClose(); }}>Copy Rows</button>`}>
-    ${tables.length ? html`<${Field} label="Table"><select value=${src} onChange=${(e) => setSrc(e.target.value)}>${tables.map((t) => html`<option value=${t.id}>${t.name}</option>`)}</select></${Field}>
+    ${tables.length ? html`<${Field} label="Table"><select value=${src} onChange=${(e) => setSrc(e.target.value)}>${tables.map((t) => html`<option key=${t.id} value=${t.id}>${t.name}</option>`)}</select></${Field}>
       <div class="small muted">Copies the From/To intervals of that table into this table. Existing identical intervals are skipped.</div>`
       : html`<div class="muted">There are no other interval tables in this drill hole.</div>`}
   </${Modal}>`;
@@ -298,7 +298,7 @@ function TableView({ hole, table, editable, reason, panel }) {
         <span class=${"small " + (sum.errors ? "req" : "muted")}>${sum.errors} error${sum.errors === 1 ? "" : "s"}</span>
         <button class="iconbtn" title="Next error" aria-label="Next error" onClick=${() => ga.nextError(1)}><${Icon} name="chevr" /></button>
         <${Menu} left items=${[["overlap", "Intervals Overlapping This Row"], ["errors", "Rows With Errors"], ["warnings", "Rows With Warnings"]].map(([k, l]) => ({ label: (errorsOnly === k ? "✓ " : "") + l, disabled: k === "overlap" && !isInterval, onClick: () => { if (ga.filter(k)) setErrorsOnly(k); } }))
-          .concat(["-", { label: "Clear All", onClick: () => { ga.filter(null); setErrorsOnly(null); } }])}
+          .concat(["-", { label: "Clear All Filters", onClick: () => { ga.filter(null); setErrorsOnly(null); } }])}
           trigger=${(t) => html`<button class=${"iconbtn" + (errorsOnly ? " on" : "")} title="Filters" aria-label="Filters" onClick=${(e) => { e.stopPropagation(); t(); }}><${Icon} name="filter" /></button>`} />
         <span class="spacer"></span>
         ${editable && sel.length > 0 && html`<button class="btn" onClick=${del}><${Icon} name="trash" />Delete ${sel.length} row${sel.length === 1 ? "" : "s"}</button>`}
@@ -357,16 +357,17 @@ export function HolePage({ holeId, sheet }) {
   const headerOk = !(hole.headerIssues || []).filter((i) => i.severity !== "warning").length;
   const setStatus = (s) => api.post(`/holes/${hole.id}/status`, { status: s }).then((h) => { ld.setData({ ...hole, ...h }); toast(`Status changed to ${STATUS[s]}`); }, toastError);
   const project = { id: hole.projectId, name: hole.projectName };
+  const holeActions = [{ label: "Edit Name", icon: "edit", disabled: !canWrite || !active, onClick: () => setModal("rename") },
+    { label: "Change State", icon: "state", disabled: !canWrite, onClick: () => setModal("state") },
+    { label: "Export", icon: "download", onClick: () => setModal("export") },
+    { label: "Clone", icon: "copy", disabled: !canWrite, onClick: () => setModal("clone") },
+    { label: "Delete", icon: "trash", disabled: !canWrite || hole.state === "locked", onClick: () => setModal("delete") }];
   return html`<div class="page"><div class="page-body">
     <${PageHead} crumbs=${[{ label: "Projects", href: "/projects" }, { label: hole.projectName, href: `/projects/${hole.projectId}/drillhole` }, { label: "Drill Holes", href: `/projects/${hole.projectId}/drillhole` },
       { label: hole.activityName }, { label: hole.holeNumber }]}
       title=${html`<${SheetSwitcher} hole=${hole} sheet=${table ? table.id : ["coordinates", "assays"].includes(sheet) ? sheet : "header"} tables=${tables} />
         ${hole.state !== "active" && html`<span class=${"badge " + hole.state}>${hole.state.toUpperCase()}</span>`}
-        <${Menu} left items=${[{ label: "Edit Name", icon: "edit", disabled: !canWrite || !active, onClick: () => setModal("rename") },
-          { label: "Change State", icon: "state", disabled: !canWrite, onClick: () => setModal("state") },
-          { label: "Export", icon: "download", onClick: () => setModal("export") },
-          { label: "Clone", icon: "copy", disabled: !canWrite, onClick: () => setModal("clone") },
-          { label: "Delete", icon: "trash", disabled: !canWrite || hole.state === "locked", onClick: () => setModal("delete") }]} />`}
+        <${Menu} left items=${holeActions} />`}
       right=${html`<div class="row" style="margin-left:auto">
         ${!active || !canWrite ? html`<span class="iconbtn" title="Read only"><${Icon} name="eye" /></span>`
           : html`<button class=${"iconbtn" + (editMode ? " on" : "")} title="Edit mode" aria-pressed=${editMode} onClick=${() => setEditMode(!editMode)}><${Icon} name="edit" /></button>`}
@@ -381,7 +382,8 @@ export function HolePage({ holeId, sheet }) {
           ${!headerEditable && reason && !reason.startsWith("Set the Status") && html`<div class="notice" style="margin-bottom:8px">${reason}</div>`}
           ${sheet === "assays" ? html`<${AssaySheet} hole=${hole} />` : sheet === "coordinates" ? html`<${CoordinatesForm} key=${hole.id} hole=${hole} editable=${headerEditable} onSaved=${(c) => ld.setData((h) => ({ ...h, coordinates: c }))} />`
             : html`<${HeaderForm} hole=${hole} setHole=${setHole} editable=${headerEditable} />`}</div>
-        <${Panel} open=${panel}><${HoleProperties} hole=${hole} project=${project} />
+        <${Panel} open=${panel}><${HoleProperties} hole=${hole} project=${project} actions=${holeActions.filter((x) => x.label !== "Export")}
+          onExport=${() => setModal("export")} onTemplate=${(tid) => exportHoles(hole.projectId, [hole.id], { templateId: tid })} />
           <${Section} title="Tables"><a href=${`#/holes/${hole.id}?sheet=header`}>Header</a><a href=${`#/holes/${hole.id}?sheet=coordinates`}>Coordinates</a>${tables.map((t) => html`<a href=${`#/holes/${hole.id}?sheet=${t.id}`}>${t.name}</a>`)}<a href=${`#/holes/${hole.id}?sheet=assays`}>Assay Results</a></${Section}></${Panel}></div>`}
   </div>
   ${modal === "clone" && html`<${CloneHole} hole=${hole} tables=${tables} onClose=${() => setModal(null)} onDone=${(h) => navigate(`/holes/${h.id}`)} />`}

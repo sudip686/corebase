@@ -74,7 +74,7 @@ def test_export_template(app, api):
     j = run_job(app, api, api.post(f"/api/projects/{proj['id']}/exports", {"holeIds": [hole["id"]], "templateId": tid}))
     z = zipfile.ZipFile(io.BytesIO(api.get(f"/api/files/{j['outputFileId']}").data))
     assert sorted(z.namelist()) == ["collar.csv", "litho.csv"]
-    assert z.read("collar.csv").decode("utf-8-sig").splitlines()[0] == '"Hole Number","Status","State","Bore Hole Azimuth"'
+    assert z.read("collar.csv").decode("utf-8-sig").splitlines()[0] == '"Hole Number","Bore Hole Azimuth"'
     assert api.put(f"/api/export-templates/{tid}", {"name": "Collars v2"}).json["name"] == "Collars v2"
     assert api.delete(f"/api/export-templates/{tid}").status_code == 200
 

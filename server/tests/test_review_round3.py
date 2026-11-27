@@ -30,8 +30,11 @@ def test_b18_feedback_is_stored_for_admins(api):
 
 def test_b24_download_token_is_path_bound(api, app):
     proj, hole, _ = ready_hole(api)
-    tok = api.post("/api/download-token", {"path": f"/api/projects/{proj['id']}"}).json["token"]
+    assert api.post("/api/download-token", {"path": f"/api/projects/{proj['id']}"}).status_code == 422   # not a download route
+    tok = api.post("/api/download-token", {"path": "/api/files/nope"}).json["token"]
     c = app.test_client()
+    # C1: a download token is never a session token
+    assert c.post(f"/api/holes/{hole['id']}/rename", json={"holeNumber": "HACK"}, headers={"Authorization": f"Bearer {tok}"}).status_code == 401
     lst = api.get("/api/config/lists").json["items"][0]
     t2 = api.post("/api/download-token", {"path": f"/api/config/lists/{lst['id']}/export"}).json["token"]
     assert c.get(f"/api/config/lists/{lst['id']}/export?dl={t2}").status_code == 200

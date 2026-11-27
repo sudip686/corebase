@@ -48,7 +48,7 @@ def change_password():
 def download_token():
     """B24: a 60-second token valid for one GET download path (files, CSV exports)."""
     path = str((request.get_json(silent=True) or {}).get("path") or "")
-    if not path.startswith("/api/") or "?" in path or ".." in path:
+    from ..security import is_download_path, make_download_token
+    if not is_download_path(path):
         raise ApiError(422, "INVALID", "Give the download path.")
-    from ..security import make_download_token
     return jsonify(token=make_download_token(g.user, path))

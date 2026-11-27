@@ -250,8 +250,9 @@ def actual_depth(db: Session, hole: dict, tables: list[dict] | None = None):
 def _depth_and_litho_rules(db: Session, hole: dict, table: dict, rin: list, issues: dict) -> None:
     tables = _activity_tables(db, hole["activity_id"])
     # BR-INT-02 (warning): To ≤ actual depth, or the activity's target depth when there is no actual depth
+    # C19: the table that defines the actual depth is never checked against it (or against the target depth)
     limit = None if table.get("determines_depth") else actual_depth(db, hole, tables)
-    if limit is None:
+    if limit is None and not table.get("determines_depth"):
         a = db.one("SELECT target_depth FROM activities WHERE id = ?", [hole["activity_id"]])
         try:
             limit = V.to_decimal(a["target_depth"]) if a else None

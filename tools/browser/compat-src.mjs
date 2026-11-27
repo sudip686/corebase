@@ -29,7 +29,7 @@ export function h(type, props, ...children) {
     if (props.hidden === false) delete props.hidden;
   }
   const kids = children.flat(Infinity).filter((c) => c !== true && c !== false && c != null);
-  return React.createElement(type, props, ...kids.map((c, i) => (React.isValidElement(c) && c.key == null && kids.length > 1 ? React.cloneElement(c, { key: "k" + i }) : c)));
+  return React.createElement(type, props, ...kids.map((c, i) => (React.isValidElement(c) && c.key == null && kids.length > 1 ? React.cloneElement(c, { key: "__auto" + i }) : c)));
 }
 
 // --- htm-compatible parser (same as tools/smoke/minipreact.mjs)

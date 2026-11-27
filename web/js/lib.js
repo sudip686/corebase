@@ -122,13 +122,24 @@ export function Menu({ trigger, items, left, label = "More actions" }) {
   useEffect(() => {
     if (!open) return;
     const f = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    document.addEventListener("mousedown", f); return () => document.removeEventListener("mousedown", f);
+    // C4: Escape closes the menu; arrow keys move between items
+    const k = (e) => {
+      if (e.key === "Escape") { setOpen(false); ref.current?.querySelector("button")?.focus(); }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        const bs = [...(ref.current?.querySelectorAll(".menu button:not([disabled])") || [])];
+        if (!bs.length) return; e.preventDefault();
+        const i = bs.indexOf(document.activeElement);
+        bs[(i + (e.key === "ArrowDown" ? 1 : -1) + bs.length) % bs.length].focus();
+      }
+    };
+    document.addEventListener("mousedown", f); document.addEventListener("keydown", k);
+    return () => { document.removeEventListener("mousedown", f); document.removeEventListener("keydown", k); };
   }, [open]);
   return html`<span class="menu-wrap" ref=${ref}>
-    ${trigger ? trigger(() => setOpen(!open)) : html`<button class="iconbtn" aria-label=${label} title=${label} onClick=${(e) => { e.stopPropagation(); setOpen(!open); }}><${Icon} name="dots" /></button>`}
-    ${open && html`<div class=${"menu" + (left ? " left" : "")} onClick=${(e) => e.stopPropagation()}>
-      ${items.filter(Boolean).map((it) => it === "-" ? html`<hr />` :
-        html`<button disabled=${it.disabled} title=${it.title || ""} onClick=${() => { setOpen(false); it.onClick(); }}>${it.icon && html`<${Icon} name=${it.icon} />`}${it.label}</button>`)}
+    ${trigger ? trigger(() => setOpen(!open)) : html`<button class="iconbtn" aria-label=${label} title=${label} aria-haspopup="menu" aria-expanded=${open} onClick=${(e) => { e.stopPropagation(); setOpen(!open); }}><${Icon} name="dots" /></button>`}
+    ${open && html`<div class=${"menu" + (left ? " left" : "")} role="menu" onClick=${(e) => e.stopPropagation()}>
+      ${items.filter(Boolean).map((it, i) => it === "-" ? html`<hr key=${"hr" + i} />` :
+        html`<button key=${it.label + i} role="menuitem" disabled=${it.disabled} title=${it.title || ""} onClick=${() => { setOpen(false); it.onClick(); }}>${it.icon && html`<${Icon} name=${it.icon} />`}${it.label}</button>`)}
     </div>`}</span>`;
 }
 
@@ -148,7 +159,7 @@ export function Pager({ page, size, total, onPage, onSize }) {
   const pages = Math.max(1, Math.ceil((total || 0) / size));
   return html`<span class="row">
     <span class="muted small">Show</span>
-    <select aria-label="Rows per page" value=${size} onChange=${(e) => onSize(+e.target.value)}>${[10, 20, 50, 100].map((n) => html`<option value=${n}>${n}</option>`)}</select>
+    <select aria-label="Rows per page" value=${size} onChange=${(e) => onSize(+e.target.value)}>${[10, 20, 50, 100].map((n) => html`<option key=${n} value=${n}>${n}</option>`)}</select>
     <span class="pager"><button class="iconbtn" aria-label="Previous page" disabled=${page <= 1} onClick=${() => onPage(page - 1)}><${Icon} name="chevl" /></button>
       ${page} / ${pages}<button class="iconbtn" aria-label="Next page" disabled=${page >= pages} onClick=${() => onPage(page + 1)}><${Icon} name="chevr" /></button></span></span>`;
 }
@@ -209,22 +220,33 @@ export function useSort(initial) {
 
 // OBS-049: list popup — "Please select from the following options", Search…, Value / Description columns
 export function ListPicker({ value, options, onPick, disabled, label, placeholder }) {
-  const [open, setOpen] = useState(false); const [q, setQ] = useState(""); const ref = useRef();
+  const [open, setOpen] = useState(false); const [q, setQ] = useState(""); const [act, setAct] = useState(0); const ref = useRef();
   useEffect(() => {
     if (!open) return;
     const f = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
     document.addEventListener("mousedown", f); return () => document.removeEventListener("mousedown", f);
   }, [open]);
   const shown = options.filter((o) => !q || (o.value + " " + (o.description || "")).toLowerCase().includes(q.toLowerCase()));
-  const pick = (v) => { setOpen(false); setQ(""); onPick(v); };
+  const close = () => { setOpen(false); setQ(""); ref.current?.querySelector(".picker")?.focus(); };
+  const pick = (v) => { close(); onPick(v); };
+  // C4 / OBS-049: type to filter, ↑↓ to move, Enter selects (first match by default), Escape closes
+  const key = (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); setAct(Math.min(act + 1, shown.length - 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setAct(Math.max(act - 1, 0)); }
+    else if (e.key === "Enter") { e.preventDefault(); if (shown[act]) pick(shown[act].value); }
+  };
+  const toggle = () => { setAct(Math.max(0, options.findIndex((o) => o.value === value))); setOpen(!open); };
   return html`<span class="menu-wrap listpick" ref=${ref}>
-    <button type="button" class="picker" aria-label=${label} aria-haspopup="listbox" disabled=${disabled} onClick=${() => setOpen(!open)}>
+    <button type="button" class="picker" aria-label=${label} aria-haspopup="listbox" aria-expanded=${open} disabled=${disabled} onClick=${toggle}
+      onKeyDown=${(e) => { if (!open && (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } }}>
       <span class=${value ? "" : "muted"}>${value || placeholder || ""}</span><${Icon} name="chevd" size="14" /></button>
-    ${open && html`<div class="menu left picker-pop" role="listbox" aria-label=${label}>
+    ${open && html`<div class="menu left picker-pop" onKeyDown=${key}>
       <div class="small muted">Please select from the following options</div>
-      <input type="search" autofocus placeholder="Search…" aria-label="Search options" value=${q} onInput=${(e) => setQ(e.target.value)} />
-      <table class="grid small"><thead><tr><th>Value</th><th>Description</th></tr></thead><tbody>
-        ${shown.map((o) => html`<tr key=${o.value} role="option" aria-selected=${o.value === value} class=${o.value === value ? "sel" : ""} onClick=${() => pick(o.value)}><td>${o.value}</td><td>${o.description || ""}</td></tr>`)}
+      <input type="search" autofocus placeholder="Search…" aria-label="Search options" value=${q} onInput=${(e) => { setQ(e.target.value); setAct(0); }} />
+      <table class="grid small" role="listbox" aria-label=${label}><thead><tr><th>Value</th><th>Description</th></tr></thead><tbody>
+        ${shown.map((o, i) => html`<tr key=${o.value} role="option" tabindex="0" aria-selected=${o.value === value}
+          class=${(o.value === value ? "sel " : "") + (i === act ? "active" : "")} onMouseEnter=${() => setAct(i)} onClick=${() => pick(o.value)}><td>${o.value}</td><td>${o.description || ""}</td></tr>`)}
       </tbody></table>${!shown.length && html`<div class="small muted">No options match.</div>`}
       ${value && html`<button type="button" class="btn text" onClick=${() => pick("")}>Clear</button>`}</div>`}</span>`;
 }
@@ -239,4 +261,12 @@ export function DateInput({ value, onCommit, disabled, label }) {
       onInput=${(e) => setT(e.target.value)} onBlur=${(e) => commit(e.target.value)} onKeyDown=${(e) => e.key === "Enter" && e.target.blur()} />
     <button type="button" class="iconbtn" aria-label=${"Pick " + label} disabled=${disabled} onClick=${() => { try { cal.current.showPicker(); } catch { cal.current.click(); } }}><${Icon} name="calendar" size="14" /></button>
     <input type="date" tabindex="-1" aria-hidden="true" class="sr-only" ref=${cal} value=${/^\d{4}-/.test(value || "") ? value : ""} onChange=${(e) => e.target.value && onCommit(e.target.value)} /></span>`;
+}
+
+// C24: bulk "Export selected" for list pages — a CSV built in the browser
+export function downloadCsv(name, rows) {
+  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const blob = new Blob([rows.map((r) => r.map(q).join(",")).join("\r\n") + "\r\n"], { type: "text/csv" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }

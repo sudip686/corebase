@@ -100,6 +100,12 @@ def create_app(test_config: dict | None = None) -> Flask:
     def _not_found(_e):
         return ApiError(404, "NOT_FOUND", "Not found.").response()
 
+    from werkzeug.exceptions import HTTPException
+
+    @app.errorhandler(HTTPException)
+    def _http_error(e):   # C16: every HTTP error is problem+json (405, 400 …), not a Werkzeug HTML page
+        return ApiError(e.code or 500, (e.name or "ERROR").upper().replace(" ", "_"), e.description or e.name).response()
+
     # ---- API blueprints ---------------------------------------------
     from .api import ai_api, auth, config_api, coordinates, export_templates, groups, holes, jobs_api, posts, projects, reports, rows, sampling, striplog, users
     for bp in (ai_api.bp, auth.bp, users.bp, projects.bp, config_api.bp, holes.bp, rows.bp, jobs_api.bp, posts.bp, export_templates.bp, coordinates.bp, striplog.bp, sampling.bp, reports.bp, groups.bp):

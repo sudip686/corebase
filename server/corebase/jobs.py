@@ -110,7 +110,7 @@ def run_pending(app) -> bool:
             if log_csv is None and not isinstance(e, JobError):
                 log_csv = "message\r\n" + traceback.format_exc().splitlines()[-1] + "\r\n"
             if log_csv:
-                upd["log_file_id"] = store_file(fail, f"{job['name']} log.csv", log_csv.encode("utf-8-sig"),
+                upd["log_file_id"] = store_file(fail, f"{job['name']} log.csv", log_csv.encode("utf-8"),
                                                 "text/csv", job["created_by"])
             fail.update("jobs", job["id"], upd)
             user = fail.one("SELECT * FROM users WHERE id = ?", [job["created_by"]])
@@ -235,16 +235,17 @@ def safe_cell(v):
 
 
 ENCODINGS = {"utf-8": "utf-8", "utf-8-bom": "utf-8-sig", "utf-16": "utf-16", "windows-1252": "cp1252"}
-QUOTINGS = ("all", "nonnumeric", "minimal", "none")
+QUOTINGS = ("all", "nonnumeric", "minimal")   # C11: no "none" — unquoted text with commas isn't valid CSV
 
 
 def _is_num(v) -> bool:
     return bool(re.fullmatch(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?", str(v)))
 
 
-def write_csv(rows: list[list], quoting: str = "minimal", encoding: str = "utf-8-bom") -> bytes:
+def write_csv(rows: list[list], quoting: str = "minimal", encoding: str = "utf-8-bom", lossy: list | None = None) -> bytes:
     """CRLF CSV. quoting: all | nonnumeric (text quoted, numbers bare) | minimal (special characters
-    only) | none. encoding: utf-8 (no BOM, export default) | utf-8-bom | utf-16 | windows-1252."""
+    only). encoding: utf-8 (no BOM, export default) | utf-8-bom | utf-16 | windows-1252.
+    C10: characters the encoding can't hold become "?" and are reported through `lossy`."""
     buf = io.StringIO()
     cells = [[safe_cell(v) for v in r] for r in rows]
     if quoting == "nonnumeric":
@@ -253,10 +254,28 @@ def write_csv(rows: list[list], quoting: str = "minimal", encoding: str = "utf-8
             return v if v == "" or _is_num(v) else '"' + v.replace('"', '""') + '"'
         buf.write("".join(",".join(q(v) for v in r) + "\r\n" for r in cells))
     else:
-        mode = {"all": csv.QUOTE_ALL, "none": csv.QUOTE_NONE}.get(quoting, csv.QUOTE_MINIMAL)
-        w = csv.writer(buf, lineterminator="\r\n", quoting=mode, escapechar="\\" if mode == csv.QUOTE_NONE else None)
+        w = csv.writer(buf, lineterminator="\r\n", quoting=csv.QUOTE_ALL if quoting == "all" else csv.QUOTE_MINIMAL)
         w.writerows(cells)
-    return buf.getvalue().encode(ENCODINGS.get(encoding, "utf-8-sig"), errors="replace")
+    text, enc = buf.getvalue(), ENCODINGS.get(encoding, "utf-8-sig")
+    try:
+        return text.encode(enc)
+    except UnicodeEncodeError:
+        if lossy is not None:
+            lossy.append(1)
+        return text.encode(enc, errors="replace")
+
+
+def _xlsx_row(ws, r: list) -> None:
+    """C9: numbers are stored as numbers (not text); text that looks like a formula is stored as literal text."""
+    vals = []
+    for v in r:
+        if isinstance(v, str) and _is_num(v) and not re.match(r"[+-]?0\d", v) and len(v) < 16:
+            v = float(v) if re.search(r"[.eE]", v) else int(v)
+        vals.append(v)
+    ws.append(vals)
+    for c in ws[ws.max_row] if vals else []:
+        if isinstance(c.value, str) and c.value[:1] == "=":
+            c.data_type = "s"
 
 
 # ---------------------------------------------------------------- import
@@ -505,7 +524,7 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
     upd = {"status": "succeeded", "progress": 100, "finished_at": now(),
            "error_summary": f"Imported {len(holes_touched)} holes ({created} new)."}
     if warnings:
-        upd["log_file_id"] = store_file(db, f"{job['name']} log.csv", write_csv([log_head] + warnings),
+        upd["log_file_id"] = store_file(db, f"{job['name']} log.csv", write_csv([log_head] + warnings, encoding="utf-8"),
                                         "text/csv", user["id"])
     db.update("jobs", job["id"], upd)
     emit(db, user, "imported", f"Imported drill holes into activity {activity['name']}",
@@ -564,7 +583,7 @@ def run_export(db: Session, job: dict, cfg: dict) -> None:
     user = db.one("SELECT * FROM users WHERE id = ?", [job["created_by"]])
     o = {"quoting": p.get("quoting", "minimal"), "dateFormat": p.get("dateFormat", "mdy"),
          "encoding": p.get("encoding", "utf-8"), "destinations": p.get("destinations") or ["csv"],
-         "grid": p.get("grid") or "default", "includeSystemFields": bool(p.get("includeSystemFields", True)),
+         "grid": p.get("grid") or "default", "includeSystemFields": bool(p.get("includeSystemFields", False)),
          "includeId": bool(p.get("includeId")), "includeFiles": bool(p.get("includeFiles")),
          "includeChildFiles": bool(p.get("includeChildFiles")), "includeMetadata": bool(p.get("includeMetadata"))}
     tpl = p.get("template")
@@ -584,7 +603,7 @@ def run_export(db: Session, job: dict, cfg: dict) -> None:
         return names[uid]
     o["uname"] = uname
     zbuf = io.BytesIO()
-    skipped_grid = 0
+    skipped_grid, lossy = 0, []
     with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as z:
         from .services import visible_bundle
         for aid, hs in by_activity.items():
@@ -601,7 +620,7 @@ def run_export(db: Session, job: dict, cfg: dict) -> None:
                     continue
                 skipped_grid += body.pop() if spec["source"] == "coordinates" else 0
                 if "csv" in o["destinations"]:
-                    z.writestr(f"{safe_name(spec['name'])}.csv", write_csv(body, o["quoting"], o["encoding"]))
+                    z.writestr(f"{safe_name(spec['name'])}.csv", write_csv(body, o["quoting"], o["encoding"], lossy))
                 sheets.append((spec["name"], body))
             if "xlsx" in o["destinations"] and sheets:
                 from openpyxl import Workbook
@@ -615,7 +634,7 @@ def run_export(db: Session, job: dict, cfg: dict) -> None:
                     used.add(title)
                     ws = wb.create_sheet(title)
                     for r in body:
-                        ws.append([safe_cell(v) for v in r])
+                        _xlsx_row(ws, r)
                 xb = io.BytesIO()
                 wb.save(xb)
                 z.writestr(f"{aname}.xlsx", xb.getvalue())
@@ -634,10 +653,15 @@ def run_export(db: Session, job: dict, cfg: dict) -> None:
     fid = store_file(db, f"{safe_name(job['name'])}.zip", data, "application/zip", user["id"])
     expires = (datetime.now(timezone.utc) + timedelta(days=cfg.get("EXPORT_TTL_DAYS", 3))).isoformat(timespec="milliseconds")
     note = f" {skipped_grid} hole(s) have coordinates in another grid; their coordinates were left blank." if skipped_grid else ""
+    if lossy:
+        note += f" Some characters can't be written in {o['encoding']} and were replaced with “?”; use UTF-8 to keep them."
     db.update("jobs", job["id"], {"status": "succeeded", "progress": 100, "finished_at": now(),
                                   "output_file_id": fid, "expires_at": expires,
                                   "error_summary": f"Exported {len(holes)} holes.{note}"})
     emit(db, user, "exported", f"Data export finished ({job['name']})", project_id=job["project_id"], job_id=job["id"])
+
+
+RESULTS_TOKEN = "<sample_result_columns>"
 
 
 def _export_file(db: Session, b: dict, holes: list, spec: dict, o: dict) -> list[list] | None:
@@ -661,6 +685,7 @@ def _export_file(db: Session, b: dict, holes: list, spec: dict, o: dict) -> list
             if o["includeMetadata"] else []
     if spec["source"] == "header":
         fields = pick([f for f in b["header"]["fields"]])
+        # C13: one default (off) for API, modal and templates; "Include metadata" adds Status/State (file-formats spec)
         sysf = o["includeSystemFields"] or o["includeMetadata"]
         rows = [(["ID"] if o["includeId"] else []) + [lab("hole", "Hole Number")] + (["Status", "State"] if sysf else []) +
                 [lab(f["id"], f["name"]) for f in fields] + meta_head()]
@@ -689,20 +714,67 @@ def _export_file(db: Session, b: dict, holes: list, spec: dict, o: dict) -> list
     t = next((x for x in b["tables"] if x["id"] == spec["source"]), None)
     if t is None:
         return None
+    # OBS-024: merged "{Table}.{Column}" columns (another interval table's value at this row's mid-depth)
+    # and the <sample_result_columns> placeholder (one column per analyte, released/current results by sample ID)
+    tbl_by = {x["id"]: x for x in b["tables"]}
+    extras = []
+    for tok in spec.get("columns") or []:
+        if tok == RESULTS_TOKEN and t["special_type"] == "samples":
+            extras.append(("results", None, None))
+        elif "." in tok:
+            tid, cid = tok.split(".", 1)
+            src = tbl_by.get(tid)
+            col = next((c for c in (src or {}).get("columns", []) if c["id"] == cid), None)
+            if src and col and src["id"] != t["id"] and src["rule_type"] == "interval":
+                extras.append(("merge", src, col))
     cols = pick(t["columns"])
+    analytes = db.all("SELECT id, code, unit FROM analytes ORDER BY code") if any(e[0] == "results" for e in extras) else []
+    sid_col = None
+    if analytes:
+        from .api.sampling import _sample_columns
+        sid_col = _sample_columns(t)["id"]
+    xhead = []
+    for kind, src, col in extras:
+        xhead += [f"{a['code']}_{a['unit']}" for a in analytes] if kind == "results" else [lab(f"{src['id']}.{col['id']}", f"{src['name']}.{col['name']}")]
     head = (["ID"] if o["includeId"] else []) + [lab("hole", "Hole Number")] + \
         ([lab("from", "From"), lab("to", "To")] if t["rule_type"] == "interval" else
-         [lab("depth", "Depth")] if t["rule_type"] == "depth" else []) + [lab(c["id"], c["name"]) for c in cols] + meta_head()
+         [lab("depth", "Depth")] if t["rule_type"] == "depth" else []) + [lab(c["id"], c["name"]) for c in cols] + xhead + meta_head()
     out = [head]
     for h in holes:
         from .services import evaluate_table
         calc = {x.id: x.vals for x in evaluate_table(db, h["id"], t)[0]}
+        others = {src["id"]: rows_for(db, h["id"], src["id"]) for kind, src, _ in extras if kind == "merge"}
+        res: dict = {}
+        if analytes:
+            for x in db.all("SELECT r.sample_id, r.analyte_id, r.value FROM results r JOIN dispatch_samples s "
+                            "ON s.dispatch_id = r.dispatch_id AND s.sample_id = r.sample_id WHERE s.hole_id = ? AND r.is_current = 1",
+                            [h["id"]]):
+                res[(x["sample_id"], x["analyte_id"])] = x["value"]
         for r in rows_for(db, h["id"], t["id"]):
             rv = calc.get(r["id"], loads(r["vals"], {}))
             depth = ([r["depth_from"] or "", r["depth_to"] or ""] if t["rule_type"] == "interval" else
                      [r["depth_from"] or ""] if t["rule_type"] == "depth" else [])
+            xv = []
+            for kind, src, col in extras:
+                if kind == "results":
+                    sid = rv.get(sid_col) if sid_col else None
+                    xv += [res.get((sid, a["id"]), "") if sid else "" for a in analytes]
+                    continue
+                try:
+                    mid = (V.to_decimal(r["depth_from"]) + V.to_decimal(r["depth_to"] if t["rule_type"] == "interval" else r["depth_from"])) / 2
+                except (TypeError, ValueError):
+                    mid = None
+                hit = None
+                for o_ in others[src["id"]] if mid is not None else []:
+                    try:
+                        if V.to_decimal(o_["depth_from"]) <= mid < V.to_decimal(o_["depth_to"]):
+                            hit = o_
+                            break
+                    except (TypeError, ValueError):
+                        continue
+                xv.append(_fmt_value(col, loads(hit["vals"], {}).get(col["id"]), date_format) if hit else "")
             out.append((([r["id"]]) if o["includeId"] else []) + [h["hole_number"]] + depth +
-                       [_fmt_value(c, rv.get(c["id"]), date_format) for c in cols] + meta(r))
+                       [_fmt_value(c, rv.get(c["id"]), date_format) for c in cols] + xv + meta(r))
     return out
 
 

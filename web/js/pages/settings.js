@@ -3,7 +3,7 @@ import { AiSettings } from "./ai.js";
 import { SamplingSettings } from "./sampling.js";
 import { ValidationsList, ValidationEditor } from "./validations.js";
 import { html, useState, useEffect, useRef, session, api, useLoad, Loading, ErrorBox, Icon, PageHead, Empty, Menu, Modal, Field, Search, Section, Panel, Pager,
-  TypedDelete, fmtDate, fmtDateTime, download, navigate, toast, toastError, useSort, sortBy } from "../lib.js";
+  TypedDelete, fmtDate, fmtDateTime, download, downloadCsv, navigate, toast, toastError, useSort, sortBy } from "../lib.js";
 
 const KINDS = {
   lists: { group: "Logging", label: "Lists", one: "List", api: "/config/lists" },
@@ -28,22 +28,25 @@ function Cards() {
   return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Site Settings" }]} title="Site Settings" />
     <div class="cards6">
       ${card("Logging", "Configure your site lists, tables, fields, and headers.", [["Lists", "/configuration/lists"], ["Tables", "/configuration/tables"], ["Fields", "/configuration/fields"], ["Headers", "/configuration/headers"]])}
-      ${card("Sampling", "Configure your site sampling workflows.", [["Sample Lists", "/configuration/sampling?tab=analytes"], ["Dispatch Fields", "/configuration/fields"], ["Dispatch Headers", "/configuration/headers"], ["Analysis Workflows", "/configuration/sampling?tab=workflows"]])}
+      ${card("Sampling", "Configure your site sampling workflows.", [["Sample Lists", "/configuration/sampling?tab=analytes"], ["Dispatch Fields", "/configuration/fields?scope=dispatch"], ["Lab Services", "/configuration/sampling?tab=services"], ["Reference Material", "/configuration/sampling?tab=crms"], ["Analysis Workflows", "/configuration/sampling?tab=workflows"]])}
       ${card("Validations and Workflows", "Configure your site validations and workflows.", [["Validations", "/configuration/validations"]])}
       ${card("Activities and Projects", "Configure your site activities and projects.", [["Activities", "/configuration/activities"], ["Activity Groups", "/configuration/groups"], ["Projects", "/configuration/projects"], ["Grids", "/configuration/grids"]])}
       <div class="card"><div class="card-title">Integrations</div><div class="card-body"><div class="muted small">Configure your site integrations.</div>
-        <div class="links small"><a href="#/configuration/ai">AI Assistant</a> <span class=${"badge " + (ai.data?.online ? "ok" : "bad")}>${ai.data?.online ? "CONNECTED" : "DISCONNECTED"}</span></div></div></div>
+        <div class="links small"><a href="#/configuration/ai">AI Assistant</a> <span class=${"badge " + (ai.data?.online ? "ok" : ai.data?.enabled ? "bad" : "")}>${ai.data?.online ? "CONNECTED" : ai.data?.enabled ? "DISCONNECTED" : "NOT CONFIGURED"}</span></div></div></div>
       ${card("Account", "Configure your site users and categories.", [["Users", "/configuration/users"], ["Categories", "/configuration/categories"], ["Feedback", "/configuration/feedback"], ["Tech Previews"]])}
     </div></div>`;
 }
 
-function Collection({ kind }) {
+function Collection({ kind, scope = "" }) {
   const k = KINDS[kind]; const { data, error, loading, reload } = useLoad(() => api.get(k.api), [kind]);
+  // C22: Sampling → Dispatch Fields = fields used by the analysis workflows' dispatch headers
+  const sc = useLoad(() => (scope === "dispatch" ? api.get("/sampling/config") : Promise.resolve(null)), [scope]);
+  const dispatchIds = scope === "dispatch" ? new Set((sc.data?.workflows || []).flatMap((w) => (w.header?.fields || []).map((f) => f.id))) : null;
   const [q, setQ] = useState(""); const [focus, setFocus] = useState(null); const [del, setDel] = useState(null); const [newUser, setNewUser] = useState(false); const [newGrid, setNewGrid] = useState(false); const [newGroup, setNewGroup] = useState(false); const [membersOf, setMembersOf] = useState(null); const [renameCat, setRenameCat] = useState(null);
   const [sort, th] = useSort("name");
   const tabs = GROUP_TABS[k.group].map((t) => ({ label: KINDS[t].label, href: `/configuration/${t}`, active: t === kind }));
   const [cat, setCat] = useState(""); const [page, setPage] = useState(1); const [size, setSize] = useState(20); const [checked, setChecked] = useState([]);
-  const items = (data?.items || []).filter((x) => (!q || (x.name + " " + (x.description || "") + " " + (x.email || "")).toLowerCase().includes(q.toLowerCase())) && (!cat || x.category === cat));
+  const items = (data?.items || []).filter((x) => (!dispatchIds || dispatchIds.has(x.id)) && (!q || (x.name + " " + (x.description || "") + " " + (x.email || "")).toLowerCase().includes(q.toLowerCase())) && (!cat || x.category === cat));
   const cats = [...new Set((data?.items || []).map((x) => x.category).filter(Boolean))].sort();
   // OBS-029: Show/pager over the sorted collection
   const pageItems = sortBy(items, sort.key, sort.dir).slice((page - 1) * size, page * size);
@@ -54,7 +57,9 @@ function Collection({ kind }) {
   return html`<div class="page"><div class="page-body">
     <${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: k.group }]} title=${k.group} tabs=${tabs} />
     <div class="toolbar"><${Pager} page=${page} size=${size} total=${items.length} onPage=${setPage} onSize=${(x) => { setSize(x); setPage(1); }} />
-      <span class="spacer"></span><${Search} value=${q} onInput=${(v) => { setQ(v); setPage(1); }} />
+      <span class="spacer"></span>${checked.length > 0 && html`<span class="small">${checked.length} selected</span><button class="btn outline" onClick=${() => downloadCsv(`${k.label}.csv`,
+        [["Name", "Description", "Category", "Modified On"], ...(data?.items || []).filter((x) => checked.includes(x.id)).map((x) => [x.name, x.description || "", x.category || "", x.modifiedOn || ""])])}><${Icon} name="download" />Export Selected</button>`}
+      <${Search} value=${q} onInput=${(v) => { setQ(v); setPage(1); }} />
       ${cats.length > 0 && html`<${Menu} left items=${[{ label: (cat ? "" : "✓ ") + "All categories", onClick: () => { setCat(""); setPage(1); } }, "-", ...cats.map((c) => ({ label: (cat === c ? "✓ " : "") + c, onClick: () => { setCat(c); setPage(1); } }))]}
         trigger=${(t) => html`<button class=${"btn outline" + (cat ? " on" : "")} onClick=${(e) => { e.stopPropagation(); t(); }}><${Icon} name="filter" />Filter${cat ? `: ${cat}` : ""}<${Icon} name="chevd" size="14" /></button>`} />`}
       ${kind !== "fields" && html`<button class="btn primary" onClick=${() => (kind === "users" ? setNewUser(true) : kind === "grids" ? setNewGrid(true) : kind === "groups" ? setNewGroup(true) : kind === "categories" ? setRenameCat({ name: "", isNew: true }) : navigate(`/configuration/${kind}/new`))}><${Icon} name="plus" />New</button>
@@ -62,21 +67,21 @@ function Collection({ kind }) {
           trigger=${(t) => html`<button class="btn primary split" aria-label="More New options" onClick=${(e) => { e.stopPropagation(); t(); }}><${Icon} name="chevd" size="14" /></button>`} />`}`}</div>
     <div class="card">${loading && !data ? html`<${Loading} />` : error ? html`<${ErrorBox} error=${error} />` : !items.length ? html`<${Empty} title=${`No ${k.label} Matched Your Search.`} />` :
       kind === "categories" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("used", "Used by")}<th class="menu"></th></tr></thead>
-        <tbody>${pageItems.map((c) => html`<tr><td>${c.name}</td><td>${c.used} item(s)</td>
+        <tbody>${pageItems.map((c) => html`<tr key=${c.id ?? c.code ?? c.value ?? c.name}><td>${c.name}</td><td>${c.used} item(s)</td>
           <td class="menu"><${Menu} items=${[{ label: "Rename", icon: "edit", onClick: () => setRenameCat(c) }, { label: "Delete", icon: "trash", disabled: c.used > 0, onClick: () => setDel(c) }]} /></td></tr>`)}</tbody></table>`
       : kind === "groups" ? html`<table class="grid"><thead><tr>${th("name", "Name")}<th>Users</th><th>Tables</th><th class="menu"></th></tr></thead>
-        <tbody>${pageItems.map((gr) => html`<tr><td>${gr.name}</td><td>${gr.members.map((m) => m.name).join(", ") || html`<span class="muted">—</span>`}</td>
+        <tbody>${pageItems.map((gr) => html`<tr key=${gr.id ?? gr.code ?? gr.value ?? gr.name}><td>${gr.name}</td><td>${gr.members.map((m) => m.name).join(", ") || html`<span class="muted">—</span>`}</td>
           <td class="small">${gr.tables.map((t) => `${t.name} (${t.access.toUpperCase()})`).join(", ") || html`<span class="muted">—</span>`}</td>
           <td class="menu"><${Menu} items=${[{ label: "Users", icon: "user", onClick: () => setMembersOf(gr) }, { label: "Delete", icon: "trash", onClick: () => setDel(gr) }]} /></td></tr>`)}</tbody></table>`
       : kind === "grids" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("code", "Code")}<th>Type</th><th>Definition</th><th class="menu"></th></tr></thead>
-        <tbody>${pageItems.map((g) => html`<tr><td>${g.name}</td><td>${g.code}</td><td>${g.geographic ? "Geographic (lat/long)" : "Projected"}</td>
+        <tbody>${pageItems.map((g) => html`<tr key=${g.id ?? g.code ?? g.value ?? g.name}><td>${g.name}</td><td>${g.code}</td><td>${g.geographic ? "Geographic (lat/long)" : "Projected"}</td>
           <td class="small muted">${g.proj4}</td><td class="menu"><${Menu} items=${[{ label: "Delete", icon: "trash", onClick: () => setDel(g) }]} /></td></tr>`)}</tbody></table>`
       : kind === "fields" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("type", "Type")}<th>Required</th><th>List</th><th>Bounds</th><th>Used In</th></tr></thead>
-        <tbody>${pageItems.map((f) => html`<tr><td>${f.name}</td><td>${TYPES.find(([t]) => t === f.type)?.[1] || f.type}</td><td>${f.required ? "Yes" : ""}</td><td>${f.list}</td>
+        <tbody>${pageItems.map((f) => html`<tr key=${f.id ?? f.code ?? f.value ?? f.name}><td>${f.name}</td><td>${TYPES.find(([t]) => t === f.type)?.[1] || f.type}</td><td>${f.required ? "Yes" : ""}</td><td>${f.list}</td>
           <td class="muted">${f.min != null || f.max != null ? `${f.min ?? "…"} – ${f.max ?? "…"}` : ""}</td>
           <td><a href=${`#/configuration/${f.usedIn.type === "header" ? "headers" : "tables"}/${f.usedIn.id}`}>${f.usedIn.type === "header" ? "Header" : "Table"}: ${f.usedIn.name}</a></td></tr>`)}</tbody></table>`
       : kind === "users" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("email", "Email")}<th>Type</th><th>Status</th>${th("createdOn", "Created On")}<th class="menu"></th></tr></thead>
-        <tbody>${pageItems.map((u) => html`<tr class=${focus === u.id ? "sel" : ""} onClick=${() => setFocus(u.id)}><td><a onClick=${() => open(u)}>${u.name}</a> ${u.isAdmin && html`<span class="badge admin">ADMIN</span>`}</td>
+        <tbody>${pageItems.map((u) => html`<tr key=${u.id ?? u.code ?? u.value ?? u.name} class=${focus === u.id ? "sel" : ""} onClick=${() => setFocus(u.id)}><td><a onClick=${() => open(u)}>${u.name}</a> ${u.isAdmin && html`<span class="badge admin">ADMIN</span>`}</td>
           <td>${u.email}</td><td>${{ user: "User", reviewer: "Reviewer", cross_shifter: "Cross-shifter" }[u.userType]}</td><td>${u.active ? "Active" : html`<span class="badge">INACTIVE</span>`}</td><td>${fmtDate(u.createdOn)}</td>
           <td class="menu"><${Menu} items=${[{ label: "Edit", icon: "edit", onClick: () => open(u) }]} /></td></tr>`)}</tbody></table>`
       : html`<table class="grid"><thead><tr><th class="chk"><input type="checkbox" aria-label="Select all" checked=${pageItems.length > 0 && pageItems.every((x) => checked.includes(x.id))} onChange=${(e) => setChecked(e.target.checked ? pageItems.map((x) => x.id) : [])} /></th>${th("name", "Name")}${th("description", "Description")}${kind !== "projects" ? th("category", "Category") : th("location", "Location")}
@@ -109,7 +114,7 @@ function Builder({ kind, title, step2, left, right, onSave, dirty, saving, usedI
       title=${title} right=${html`<div class="row" style="margin-left:auto">
         ${onDelete && html`<button class="btn" onClick=${onDelete}><${Icon} name="trash" />Delete</button>`}
         <button class="btn primary" disabled=${!dirty || saving} onClick=${onSave}>${saving ? "Saving…" : "Save"}</button></div>`} />
-    <datalist id="cb-categories">${(cats.data?.items || []).map((c) => html`<option value=${c.name} />`)}</datalist>
+    <datalist id="cb-categories">${(cats.data?.items || []).map((c) => html`<option key=${c.name} value=${c.name} />`)}</datalist>
     <div class="banner"><a href=${`#/configuration/${kind}`}>‹ Back to ${k.label}</a><span class="spacer"></span><b>Name Your ${k.one}</b> › <span>${step2}</span></div>
     <div class="editor"><div class="card"><div class="card-body">${left}
       ${usedIn && usedIn.length > 0 && html`<div><div class="section-title">Used In</div>${usedIn.map((u) => html`<div class="small">${u.type}: ${u.name}${u.detail ? " / " + u.detail : ""}</div>`)}</div>`}</div></div>
@@ -141,12 +146,13 @@ function DefsEditor({ defs, onChange, lists, kind }) {
   const move = (i, dir) => { const a = [...defs]; const j = i + dir; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; onChange(a); };
   const types = kind === "column" ? TYPES.filter(([t]) => t !== "file") : TYPES;
   return html`<table class="deflist"><thead><tr><th></th><th>Name *</th><th>Type</th><th>Req.</th><th>List</th><th>Min</th><th>Max</th>${kind === "field" && html`<th>Section</th>`}<th title="Calculated value, e.g. {Thickness} * 2">Formula</th><th></th></tr></thead>
-    <tbody>${defs.map((d, i) => html`<tr>
-      <td><button class="iconbtn" aria-label="Move up" onClick=${() => move(i, -1)}>▲</button><button class="iconbtn" aria-label="Move down" onClick=${() => move(i, 1)}>▼</button></td>
+    <tbody>${defs.map((d, i) => html`<tr key=${d.id || i} class="dragrow" onDragOver=${(x) => x.preventDefault()}
+      onDrop=${(x) => { x.preventDefault(); const from = +x.dataTransfer.getData("text/def"); if (Number.isNaN(from) || from === i) return; const a = [...defs]; const [m] = a.splice(from, 1); a.splice(i, 0, m); onChange(a); }}>
+      <td><span class="drag" draggable="true" aria-hidden="true" title="Drag to reorder" onDragStart=${(x) => x.dataTransfer.setData("text/def", String(i))}>⠿</span><button class="iconbtn" aria-label="Move up" onClick=${() => move(i, -1)}>▲</button><button class="iconbtn" aria-label="Move down" onClick=${() => move(i, 1)}>▼</button></td>
       <td><input type="text" aria-label="Name" value=${d.name} onInput=${(e) => upd(i, { name: e.target.value })} /></td>
-      <td><select aria-label="Type" value=${d.type} onChange=${(e) => upd(i, { type: e.target.value })}>${types.map(([v, l]) => html`<option value=${v}>${l}</option>`)}</select></td>
+      <td><select aria-label="Type" value=${d.type} onChange=${(e) => upd(i, { type: e.target.value })}>${types.map(([v, l]) => html`<option key=${v} value=${v}>${l}</option>`)}</select></td>
       <td><input type="checkbox" aria-label="Required" checked=${!!d.required} onChange=${(e) => upd(i, { required: e.target.checked })} /></td>
-      <td>${d.type === "list" ? html`<select aria-label="List" value=${d.list_id || ""} onChange=${(e) => upd(i, { list_id: e.target.value })}><option value="">Choose…</option>${lists.map((l) => html`<option value=${l.id}>${l.name}</option>`)}</select>` : ""}</td>
+      <td>${d.type === "list" ? html`<select aria-label="List" value=${d.list_id || ""} onChange=${(e) => upd(i, { list_id: e.target.value })}><option value="">Choose…</option>${lists.map((l) => html`<option key=${l.id} value=${l.id}>${l.name}</option>`)}</select>` : ""}</td>
       <td>${d.type === "numeric" ? html`<input class="n" aria-label="Min" value=${d.min ?? ""} onInput=${(e) => upd(i, { min: e.target.value })} />` : ""}</td>
       <td>${d.type === "numeric" ? html`<input class="n" aria-label="Max" value=${d.max ?? ""} onInput=${(e) => upd(i, { max: e.target.value })} />` : ""}</td>
       ${kind === "field" && html`<td><input type="text" aria-label="Section" value=${d.section || ""} onInput=${(e) => upd(i, { section: e.target.value })} /></td>`}
@@ -174,7 +180,9 @@ function ListEditor({ id }) {
       ${!e.isNew && html`<button class="btn" onClick=${() => listFile.current.click()}><${Icon} name="upload" />Import CSV</button>
         <button class="btn" onClick=${() => download(`/api/config/lists/${id}/export`)}><${Icon} name="download" />Export</button>
         <input type="file" accept=".csv" hidden ref=${listFile} onChange=${(x) => x.target.files[0] && importCsv(x.target.files[0])} />`}</div><table class="deflist"><thead><tr><th>#</th><th>Active</th><th>Colour</th><th>Value *</th><th>Description</th><th></th></tr></thead>
-      <tbody>${vals.map((v, i) => html`<tr><td class="muted">${i + 1}</td><td><input type="checkbox" aria-label="Active" checked=${v.active !== false} onChange=${(x) => setV(i, { active: x.target.checked })} /></td>
+      <tbody>${vals.map((v, i) => html`<tr key=${i} class="dragrow" onDragOver=${(x) => x.preventDefault()}
+        onDrop=${(x) => { x.preventDefault(); const from = +x.dataTransfer.getData("text/row"); if (Number.isNaN(from) || from === i) return; const a = [...vals]; const [m] = a.splice(from, 1); a.splice(i, 0, m); e.set({ values: a }); }}>
+        <td class="muted"><span class="drag" draggable="true" aria-hidden="true" title="Drag to reorder" onDragStart=${(x) => x.dataTransfer.setData("text/row", String(i))}>⠿</span>${i + 1}</td><td><input type="checkbox" aria-label="Active" checked=${v.active !== false} onChange=${(x) => setV(i, { active: x.target.checked })} /></td>
         <td><input type="color" class="swatch" aria-label="Colour" value=${v.colour || "#ffffff"} onInput=${(x) => setV(i, { colour: x.target.value })} /></td>
         <td><input type="text" aria-label="Value" value=${v.value} onInput=${(x) => setV(i, { value: x.target.value })} /></td>
         <td><input type="text" aria-label="Description" value=${v.description || ""} onInput=${(x) => setV(i, { description: x.target.value })} /></td>
@@ -195,8 +203,8 @@ function TableEditor({ id }) {
       <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(x) => e.set({ description: x.target.value })} /></${Field}>
       <${Field} label="Category"><input list="cb-categories" value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>
       <${Field} label="Type" required><select disabled=${locked} title=${locked ? "Type can't be changed for tables used in activities." : ""} value=${d.rule_type} onChange=${(x) => e.set({ rule_type: x.target.value })}>
-        ${Object.entries(RULES).map(([v, l]) => html`<option value=${v}>${l}</option>`)}</select></${Field}>
-      <${Field} label="Special type"><select value=${d.special_type} onChange=${(x) => e.set({ special_type: x.target.value })}>${["none", "lithology", "survey", "samples"].map((v) => html`<option value=${v}>${v === "none" ? "None" : v[0].toUpperCase() + v.slice(1)}</option>`)}</select></${Field}>
+        ${Object.entries(RULES).map(([v, l]) => html`<option key=${v} value=${v}>${l}</option>`)}</select></${Field}>
+      <${Field} label="Special type"><select value=${d.special_type} onChange=${(x) => e.set({ special_type: x.target.value })}>${["none", "lithology", "survey", "samples"].map((v) => html`<option key=${v} value=${v}>${v === "none" ? "None" : v[0].toUpperCase() + v.slice(1)}</option>`)}</select></${Field}>
       <div class="section-title">Validations</div>
       <label class="check"><input type="checkbox" checked=${d.allow_gaps} onChange=${(x) => e.set({ allow_gaps: x.target.checked })} />Allow Gaps</label>
       <label class="check"><input type="checkbox" checked=${d.allow_overlaps} onChange=${(x) => e.set({ allow_overlaps: x.target.checked })} />Allow Overlaps</label>
@@ -242,7 +250,7 @@ function ActivityEditor({ id }) {
       <label class="check"><input type="checkbox" checked=${d.auto_increment} onChange=${(x) => e.set({ auto_increment: x.target.checked })} />Auto-number new holes</label>
       <${Field} label="Hole number prefix"><input value=${d.prefix} onInput=${(x) => e.set({ prefix: x.target.value })} /></${Field}>`}
     right=${html`<div class="section-title">Logging</div>
-      <${Field} label="Header"><select value=${d.header_id || ""} onChange=${(x) => e.set({ header_id: x.target.value })}><option value="">None</option>${(headers.data?.items || []).map((h) => html`<option value=${h.id}>${h.name}</option>`)}</select></${Field}>
+      <${Field} label="Header"><select value=${d.header_id || ""} onChange=${(x) => e.set({ header_id: x.target.value })}><option value="">None</option>${(headers.data?.items || []).map((h) => html`<option key=${h.id} value=${h.id}>${h.name}</option>`)}</select></${Field}>
       <div class="field"><label>Tables (in order)</label>
         ${d.header_id && html`<div class="row"><span class="muted">·</span>${(headers.data?.items || []).find((h) => h.id === d.header_id)?.name || "Header"}<span class="badge special">HEADER</span><span class="spacer"></span></div>
           <div class="row"><span class="muted">·</span>Coordinates<span class="badge special">COORDINATES</span><span class="spacer"></span></div>`}
@@ -282,7 +290,7 @@ function ProjectEditor({ id }) {
       <${Menu} left items=${(acts.data?.items || []).filter((a) => !d.activities.some((x) => x.id === a.id)).map((a) => ({ label: a.name, onClick: () => call(api.post(`/projects/${id}/activities`, { activityId: a.id })) }))}
         trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Click to add Activity</button>`} />
       <div class="section-title">Users</div>
-      <table class="deflist"><thead><tr><th>User</th><th>Role</th><th></th></tr></thead><tbody>${d.members.map((m) => html`<tr><td><span class="row"><span class="avatar">${m.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>${m.name}<span class="muted small">${m.email}</span></span></td>
+      <table class="deflist"><thead><tr><th>User</th><th>Role</th><th></th></tr></thead><tbody>${d.members.map((m) => html`<tr key=${m.id ?? m.code ?? m.value ?? m.name}><td><span class="row"><span class="avatar">${m.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>${m.name}<span class="muted small">${m.email}</span></span></td>
         <td><select value=${m.role} onChange=${(x) => setMembers(d.members.map((y) => (y.id === m.id ? { ...y, role: x.target.value } : y)))}><option value="editor">Editor</option><option value="reader">Read only</option></select></td>
         <td><button class="iconbtn" aria-label="Unassign" onClick=${() => setMembers(d.members.filter((y) => y.id !== m.id))}><${Icon} name="x" /></button></td></tr>`)}</tbody></table>
       <${Menu} left items=${avail.map((u) => ({ label: `${u.name} (${u.email})`, onClick: () => setMembers([...d.members, { id: u.id, role: "editor" }]) }))}
@@ -391,5 +399,5 @@ export function SettingsRouter({ path, query = {} }) {
   if (kind === "validations") return id ? html`<${ValidationEditor} key=${id} id=${id} />` : html`<${ValidationsList} />`;
   if (!KINDS[kind]) return html`<div class="page-body"><${Empty} icon="alert" title="Page not found" /></div>`;
   if (id && EDITORS[kind]) { const E = EDITORS[kind]; return html`<${E} key=${kind + id} id=${id} />`; }
-  return html`<${Collection} key=${kind} kind=${kind} />`;
+  return html`<${Collection} key=${kind + (query?.scope || "")} kind=${kind} scope=${query?.scope || ""} />`;
 }

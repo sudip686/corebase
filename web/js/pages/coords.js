@@ -60,7 +60,7 @@ export function CoordinatesForm({ hole, editable, onSaved }) {
   return html`<div style="display:flex;flex-direction:column;gap:12px"><div class="saving sr-only" aria-live="polite">${saving}</div>
     <div class="section-block"><div class="form-grid">
       <${Field} label="Grid" required error=${err("grid")}><select disabled=${!editable} value=${c.gridId} onChange=${(e) => { const n = { ...c, gridId: e.target.value }; setC(n); commit(n); }}>
-        <option value="">Grid</option>${(grids.data?.items || []).map((g) => html`<option value=${g.id}>${g.name}${g.code ? ` (${g.code})` : ""}</option>`)}</select></${Field}>
+        <option value="">Grid</option>${(grids.data?.items || []).map((g) => html`<option key=${g.id} value=${g.id}>${g.name}${g.code ? ` (${g.code})` : ""}</option>`)}</select></${Field}>
       ${num("x", geo ? "Longitude" : "Easting")}${num("y", geo ? "Latitude" : "Northing")}${num("z", "Elevation")}
     </div></div>
     ${ll ? html`<${MapBox} big points=${[{ latlon: ll, label: hole.holeNumber }]} />` : html`<div class="muted small"><${Icon} name="map" /> Enter a grid and coordinates to see the collar on the map.</div>`}

@@ -41,7 +41,7 @@ function CrmModal({ c, analytes, onClose, onDone }) {
       <${Field} label="Type"><select value=${d.kind} onChange=${(e) => setD({ ...d, kind: e.target.value })}><option value="standard">Standard</option><option value="blank">Blank</option></select></${Field}>
       <${Field} label="Supplier"><input value=${d.supplier} onInput=${(e) => setD({ ...d, supplier: e.target.value })} /></${Field}></div>
     ${d.kind === "standard" && html`<div class="section-title">Certified Results</div><table class="deflist"><thead><tr><th>Analyte</th><th>Expected value</th><th>Standard deviation</th></tr></thead><tbody>
-      ${analytes.map((a) => html`<tr><td>${a.code} (${a.unit})</td><td><input class="n" inputmode="decimal" value=${d.certified[a.id]?.expected || ""} onInput=${(e) => setCert(a.id, "expected", e.target.value)} /></td>
+      ${analytes.map((a) => html`<tr key=${a.id ?? a.code ?? a.value ?? a.name}><td>${a.code} (${a.unit})</td><td><input class="n" inputmode="decimal" value=${d.certified[a.id]?.expected || ""} onInput=${(e) => setCert(a.id, "expected", e.target.value)} /></td>
         <td><input class="n" inputmode="decimal" value=${d.certified[a.id]?.sd || ""} onInput=${(e) => setCert(a.id, "sd", e.target.value)} /></td></tr>`)}</tbody></table>
       <div class="small muted">Pass within ±2 SD, warning within ±3 SD, otherwise failed.</div>`}
     ${d.kind === "blank" && html`<div class="small muted">Blanks pass at ≤ 5 × the analyte's lower detection limit, warning at ≤ 10 ×.</div>`}
@@ -57,7 +57,7 @@ function WorkflowModal({ w, services, onClose, onDone }) {
   return html`<${Modal} title=${w ? "Edit Analysis Workflow" : "Create Workflow"} icon="db" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!d.name} onClick=${go}>${w ? "Save Packages" : "Create Workflow"}</button>`}>
     <${Field} label="Name" required><input value=${d.name} onInput=${(e) => setD({ ...d, name: e.target.value })} /></${Field}>
     <${Field} label="Description"><input value=${d.description} onInput=${(e) => setD({ ...d, description: e.target.value })} /></${Field}>
-    <${Field} label="Dispatch Header"><select value=${d.headerId || ""} onChange=${(e) => setD({ ...d, headerId: e.target.value })}><option value="">None</option>${(headers.data?.items || []).map((h) => html`<option value=${h.id}>${h.name}</option>`)}</select>
+    <${Field} label="Dispatch Header"><select value=${d.headerId || ""} onChange=${(e) => setD({ ...d, headerId: e.target.value })}><option value="">None</option>${(headers.data?.items || []).map((h) => html`<option key=${h.id} value=${h.id}>${h.name}</option>`)}</select>
       <span class="small muted">Fields filled in for each dispatch (client, instructions…). Build headers in Site Settings → Logging → Headers.</span></${Field}>
     <${Field} label="Sample Prep">${pick("prep")}</${Field}><${Field} label="Sample Analysis">${pick("analysis")}</${Field}>
   </${Modal}>`;
@@ -75,15 +75,15 @@ export function SamplingSettings({ tab = "analytes" }) {
   const menu = (kind, x, edit) => html`<${Menu} items=${[{ label: "Edit", icon: "edit", onClick: edit }, { label: "Delete", icon: "trash", onClick: () => del(kind, x) }]} />`;
   const body = {
     analytes: html`<table class="grid"><thead><tr><th>Code</th><th>Name</th><th>Unit</th><th>Lower detection limit</th><th>Upper detection limit</th><th class="menu"></th></tr></thead><tbody>
-      ${analytes.map((a) => html`<tr><td>${a.code}</td><td>${a.name}</td><td>${a.unit}</td><td>${a.lowerDl}</td><td>${a.upperDl}</td><td class="menu">${menu("analytes", { ...a, name: a.code }, () => setModal({ analyte: a }))}</td></tr>`)}</tbody></table>`,
+      ${analytes.map((a) => html`<tr key=${a.id ?? a.code ?? a.value ?? a.name}><td>${a.code}</td><td>${a.name}</td><td>${a.unit}</td><td>${a.lowerDl}</td><td>${a.upperDl}</td><td class="menu">${menu("analytes", { ...a, name: a.code }, () => setModal({ analyte: a }))}</td></tr>`)}</tbody></table>`,
     services: html`<table class="grid"><thead><tr><th>Code</th><th>Laboratory</th><th>Service Type</th><th>Description</th><th>Analytes</th><th class="menu"></th></tr></thead><tbody>
-      ${services.map((s) => html`<tr><td>${s.code}</td><td>${s.laboratory}</td><td>${s.serviceType === "prep" ? "Sample Prep" : "Sample Analysis"}</td><td>${s.description}</td><td>${s.analyteIds.map(code).join(", ")}</td>
+      ${services.map((s) => html`<tr key=${s.id ?? s.code ?? s.value ?? s.name}><td>${s.code}</td><td>${s.laboratory}</td><td>${s.serviceType === "prep" ? "Sample Prep" : "Sample Analysis"}</td><td>${s.description}</td><td>${s.analyteIds.map(code).join(", ")}</td>
         <td class="menu">${menu("lab-services", { ...s, name: s.code }, () => setModal({ service: s }))}</td></tr>`)}</tbody></table>`,
     crms: html`<table class="grid"><thead><tr><th>Code</th><th>Type</th><th>Supplier</th><th>Certified Results</th><th class="menu"></th></tr></thead><tbody>
-      ${crms.map((c) => html`<tr><td>${c.code}</td><td>${c.kind === "blank" ? "Blank" : "Standard"}</td><td>${c.supplier}</td>
+      ${crms.map((c) => html`<tr key=${c.id ?? c.code ?? c.value ?? c.name}><td>${c.code}</td><td>${c.kind === "blank" ? "Blank" : "Standard"}</td><td>${c.supplier}</td>
         <td class="small">${Object.entries(c.certified).map(([a, v]) => `${code(a)} ${v.expected} ± ${v.sd}`).join(" · ")}</td><td class="menu">${menu("crms", { ...c, name: c.code }, () => setModal({ crm: c }))}</td></tr>`)}</tbody></table>`,
     workflows: html`<table class="grid"><thead><tr><th>Name</th><th>Description</th><th>Packages</th><th>Modified On</th><th class="menu"></th></tr></thead><tbody>
-      ${workflows.map((w) => html`<tr><td>${w.name}</td><td>${w.description}</td><td>${w.serviceIds.map((s) => services.find((x) => x.id === s)?.code).filter(Boolean).join(", ")}</td><td>${fmtDate(w.modifiedOn)}</td>
+      ${workflows.map((w) => html`<tr key=${w.id ?? w.code ?? w.value ?? w.name}><td>${w.name}</td><td>${w.description}</td><td>${w.serviceIds.map((s) => services.find((x) => x.id === s)?.code).filter(Boolean).join(", ")}</td><td>${fmtDate(w.modifiedOn)}</td>
         <td class="menu">${menu("workflows", w, () => setModal({ workflow: w }))}</td></tr>`)}</tbody></table>`,
   }[tab];
   const newOf = { analytes: { analyte: null }, services: { service: null }, crms: { crm: null }, workflows: { workflow: null } }[tab];
@@ -106,7 +106,7 @@ function HeaderInputs({ header, values, issues = [], lists = {}, disabled, onCha
   const err = (id) => issues.filter((i) => i.field === id).map((i) => i.message).join(" · ");
   return html`<div class="form-grid">${header.fields.filter((f) => f.type !== "file").map((f) => {
     const v = values[f.id] ?? ""; const set = (x) => onChange({ ...values, [f.id]: x });
-    const input = f.type === "list" ? html`<select disabled=${disabled} value=${v} onChange=${(e) => { set(e.target.value); onCommit?.({ [f.id]: e.target.value }); }}><option value="">${f.name}</option>${(lists[f.list_id] || []).map((o) => html`<option value=${o.value}>${o.value}${o.description ? " – " + o.description : ""}</option>`)}</select>`
+    const input = f.type === "list" ? html`<select disabled=${disabled} value=${v} onChange=${(e) => { set(e.target.value); onCommit?.({ [f.id]: e.target.value }); }}><option value="">${f.name}</option>${(lists[f.list_id] || []).map((o) => html`<option key=${o.value} value=${o.value}>${o.value}${o.description ? " – " + o.description : ""}</option>`)}</select>`
       : f.type === "checkbox" ? html`<input type="checkbox" disabled=${disabled} checked=${!!v} onChange=${(e) => { set(e.target.checked); onCommit?.({ [f.id]: e.target.checked }); }} />`
       : html`<input type=${f.type === "date" ? "date" : "text"} disabled=${disabled} value=${v} onInput=${(e) => set(e.target.value)} onBlur=${(e) => onCommit?.({ [f.id]: e.target.value })} />`;
     return html`<${Field} label=${f.name} required=${f.required} error=${err(f.id)}>${input}</${Field}>`; })}</div>`;
@@ -130,7 +130,7 @@ function NewDispatch({ projectId, onClose }) {
   const chosen = sel ?? Object.keys(byHole);
   const go = async () => { setBusy(true); try { const d = await api.post(`/projects/${projectId}/dispatches`, { workflowId: wf || cfg.data.workflows[0].id, laboratory: lab, holeIds: chosen, headerValues: hv }); onClose(); navigate(`/dispatches/${d.id}`); } catch (e) { toastError(e); setBusy(false); } };
   return html`<${Modal} title="New Sample Dispatch" icon="db" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${busy || !chosen.length || !cfg.data?.workflows.length} onClick=${go}>Save</button>`}>
-    <${Field} label="Analysis Workflow" required><select value=${wf} onChange=${(e) => setWf(e.target.value)}>${(cfg.data?.workflows || []).map((w) => html`<option value=${w.id}>${w.name}</option>`)}</select></${Field}>
+    <${Field} label="Analysis Workflow" required><select value=${wf} onChange=${(e) => setWf(e.target.value)}>${(cfg.data?.workflows || []).map((w) => html`<option key=${w.id} value=${w.id}>${w.name}</option>`)}</select></${Field}>
     <${Field} label="Laboratory"><input value=${lab} onInput=${(e) => setLab(e.target.value)} placeholder="Laboratory name" /></${Field}>
     ${workflow?.header && html`<div class="section-title">${workflow.header.name}</div><${HeaderInputs} header=${workflow.header} values=${hv} lists=${lists} onChange=${setHv} />`}
     <${Field} label="Drill holes with samples to dispatch">${Object.entries(byHole).map(([id, h]) => html`<label class="check"><input type="checkbox" checked=${chosen.includes(id)}
@@ -144,15 +144,15 @@ export function DispatchList({ projectId }) {
   const [q, setQ] = useState(""); const [page, setPage] = useState(1); const [size, setSize] = useState(20); const [modal, setModal] = useState(false);
   const ld = useLoad(() => api.get(`/projects/${projectId}/dispatches?q=${encodeURIComponent(q)}&page=${page}&size=${size}`), [projectId, q, page, size]);
   const items = ld.data?.items || [];
-  return html`<div class="toolbar"><${Pager} page=${page} size=${size} total=${ld.data?.total || 0} onPage=${setPage} onSize=${setSize} /><span class="spacer"></span><${Search} value=${q} onInput=${setQ} />
+  return html`<div class="contents"><div class="toolbar"><${Pager} page=${page} size=${size} total=${ld.data?.total || 0} onPage=${setPage} onSize=${setSize} /><span class="spacer"></span><${Search} value=${q} onInput=${setQ} />
       <span title=${ld.data?.reason || ""}><button class="btn primary" disabled=${!ld.data?.canCreate} onClick=${() => setModal(true)}><${Icon} name="plus" />New</button></span></div>
     <div class="card">${!ld.data ? html`<${Loading} />` : !items.length ? html`<${Empty} title="No Sample Dispatches Matched Your Search." text="There are no results for the search." />`
       : html`<table class="grid"><thead><tr><th>Dispatch</th><th>Workflow</th><th>Laboratory</th><th>Samples</th><th>Status</th><th>Created On</th></tr></thead><tbody>
-        ${items.map((d) => html`<tr><td><a href=${"#/dispatches/" + d.id}>${d.number}</a></td><td>${d.workflowName}</td><td>${d.laboratory}</td><td>${d.sampleCount}</td>
+        ${items.map((d) => html`<tr key=${d.id ?? d.code ?? d.value ?? d.name}><td><a href=${"#/dispatches/" + d.id}>${d.number}</a></td><td>${d.workflowName}</td><td>${d.laboratory}</td><td>${d.sampleCount}</td>
           <td><span class="badge" style=${d.status === "draft" ? "" : "background:var(--c-primary)"}>${{ draft: "DRAFT", dispatched: "DISPATCHED", results: "RESULTS" }[d.status]}</span>${d.releasedOn ? html` <span class="badge" style="background:var(--c-success)">RELEASED</span>` : ""}</td>
           <td>${fmtDate(d.createdOn)}</td></tr>`)}</tbody></table>`}</div>
     ${ld.data && !ld.data.canCreate && html`<div class="small muted">${ld.data.reason}</div>`}
-    ${modal && html`<${NewDispatch} projectId=${projectId} onClose=${() => { setModal(false); ld.reload(); }} />`}`;
+    ${modal && html`<${NewDispatch} projectId=${projectId} onClose=${() => { setModal(false); ld.reload(); }} />`}</div>`;
 }
 
 function CertificateUpload({ dispatch, onDone }) {
@@ -170,7 +170,7 @@ function StatusModal({ results, onClose, onApply }) {
   const [s, setS] = useState("passed"); const [reason, setReason] = useState("");
   return html`<${Modal} title="Change Status" icon="state" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!reason.trim()} onClick=${() => { onApply(s, reason); onClose(); }}>Change</button>`}>
     <div>${results.length} result(s) selected</div>
-    <${Field} label="Status"><select value=${s} onChange=${(e) => setS(e.target.value)}>${Object.entries(STATUS_LABEL).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></${Field}>
+    <${Field} label="Status"><select value=${s} onChange=${(e) => setS(e.target.value)}>${Object.entries(STATUS_LABEL).map(([k, v]) => html`<option key=${k} value=${k}>${v}</option>`)}</select></${Field}>
     <${Field} label="Reason" required><textarea rows="2" value=${reason} onInput=${(e) => setReason(e.target.value)} /></${Field}>
   </${Modal}>`;
 }
@@ -200,16 +200,16 @@ export function DispatchPage({ id, tab = "samples", user }) {
     ${d.header && html`<div class="card"><div class="card-title">${d.header.name}</div><div class="card-body">
       <${HeaderInputs} header=${d.header} values=${hv || d.headerValues} issues=${d.headerIssues} lists=${lists} disabled=${d.status !== "draft"} onChange=${setHv} onCommit=${commitHeader} /></div></div>`}
     ${tab === "samples" && html`<div class="card"><table class="grid"><thead><tr><th>Sample ID</th><th>Type</th><th>CRM Code</th><th>Parent</th><th>Hole</th><th>From</th><th>To</th></tr></thead><tbody>
-      ${d.samples.map((s) => html`<tr><td>${s.sampleId}</td><td>${TYPE_LABEL[s.type] || s.type}</td><td>${s.crm}</td><td>${s.parent}</td><td><a href=${"#/holes/" + s.holeId}>${s.holeNumber}</a></td><td class="num">${s.from}</td><td class="num">${s.to}</td></tr>`)}</tbody></table></div>`}
+      ${d.samples.map((s) => html`<tr key=${s.id ?? s.code ?? s.value ?? s.name}><td>${s.sampleId}</td><td>${TYPE_LABEL[s.type] || s.type}</td><td>${s.crm}</td><td>${s.parent}</td><td><a href=${"#/holes/" + s.holeId}>${s.holeNumber}</a></td><td class="num">${s.from}</td><td class="num">${s.to}</td></tr>`)}</tbody></table></div>`}
     ${tab === "results" && html`${sel.length > 0 && html`<div class="bulkbar">${sel.length} selected<button class="btn" onClick=${() => setModal("status")}><${Icon} name="state" />Change Status</button></div>`}
       <div class="card" style="overflow:auto">${!d.results.length ? html`<${Empty} title="No results yet." text=${d.status === "draft" ? "Dispatch the samples, then import the lab certificate." : "Import the lab certificate (.csv with a Sample ID column and one column per analyte)."} />`
       : html`<table class="grid"><thead><tr><th>Sample ID</th><th>Type</th>${d.analytes.map((a) => html`<th class="num">${a.code} (${a.unit})</th>`)}</tr></thead><tbody>
-        ${d.samples.map((s) => html`<tr><td>${s.sampleId}</td><td>${TYPE_LABEL[s.type] || s.type}${s.crm ? ` · ${s.crm}` : ""}</td>
+        ${d.samples.map((s) => html`<tr key=${s.id ?? s.code ?? s.value ?? s.name}><td>${s.sampleId}</td><td>${TYPE_LABEL[s.type] || s.type}${s.crm ? ` · ${s.crm}` : ""}</td>
           ${d.analytes.map((a) => { const r = res[`${s.sampleId}|${a.id}`]; return html`<td class="num" style=${sel.includes(r?.id) ? "background:var(--c-primary-l)" : ""}
             onClick=${() => r && toggle(r.id)} title=${r ? `${STATUS_LABEL[r.status]}${r.reason ? " — " + r.reason : ""}${r.released ? " · released" : ""}` : ""}>${r ? html`<${Dot} s=${r.status} />${r.raw}` : ""}</td>`; })}</tr>`)}</tbody></table>`}</div>
       <div class="small muted">Click result cells to select them. Hover a cell to see its status and reason. Failed results are held back on release unless accepted.</div>`}
     ${tab === "certificates" && html`<div class="card">${!d.certificates.length ? html`<${Empty} title="No certificates yet." />` : html`<table class="grid"><thead><tr><th>Version</th><th>File</th><th>Imported</th><th>By</th></tr></thead><tbody>
-      ${d.certificates.map((c) => html`<tr><td>v${c.version}${c === d.certificates[0] ? " (current)" : ""}</td><td><a onClick=${() => downloadFile(c.fileId)}>${c.filename}</a></td><td>${fmtDateTime(c.createdOn)}</td><td>${c.createdBy}</td></tr>`)}</tbody></table>`}</div>`}
+      ${d.certificates.map((c) => html`<tr key=${c.id ?? c.code ?? c.value ?? c.name}><td>v${c.version}${c === d.certificates[0] ? " (current)" : ""}</td><td><a onClick=${() => downloadFile(c.fileId)}>${c.filename}</a></td><td>${fmtDateTime(c.createdOn)}</td><td>${c.createdBy}</td></tr>`)}</tbody></table>`}</div>`}
     ${modal === "status" && html`<${StatusModal} results=${sel} onClose=${() => setModal(null)} onApply=${(s, reason) => act(api.post(`/dispatches/${d.id}/results/status`, { resultIds: sel, status: s, reason })).then(() => setSel([]))} />`}
     ${modal === "delete" && html`<${TypedDelete} title="Delete Sample Dispatch" what="dispatch" name=${d.number} onClose=${() => setModal(null)} onConfirm=${() => api.del(`/dispatches/${d.id}`).then(() => navigate(`/projects/${d.projectId}/drillhole?tab=dispatch`))} />`}
   </div>`;
@@ -222,7 +222,7 @@ export function AssaySheet({ hole }) {
   const { analytes, samples } = ld.data;
   if (!samples.length) return html`<div class="card"><${Empty} icon="db" title="No released results for this drill hole." text="Results appear here after a lab certificate is imported and released." /></div>`;
   return html`<div class="card" style="overflow:auto"><table class="grid"><thead><tr><th>Sample ID</th><th class="num">From</th><th class="num">To</th><th>Type</th>${analytes.map((a) => html`<th class="num">${a.code} (${a.unit})</th>`)}</tr></thead><tbody>
-    ${samples.map((s) => html`<tr><td>${s.sampleId}</td><td class="num">${s.from}</td><td class="num">${s.to}</td><td>${TYPE_LABEL[s.type] || s.type}</td>
+    ${samples.map((s) => html`<tr key=${s.id ?? s.code ?? s.value ?? s.name}><td>${s.sampleId}</td><td class="num">${s.from}</td><td class="num">${s.to}</td><td>${TYPE_LABEL[s.type] || s.type}</td>
       ${analytes.map((a) => { const v = s.values[a.id]; return html`<td class="num" title=${v ? STATUS_LABEL[v.status] : ""}>${v ? html`<${Dot} s=${v.status} />${v.raw}` : ""}</td>`; })}</tr>`)}</tbody></table></div>`;
 }
 
@@ -286,9 +286,9 @@ export function QaqcChart({ chart }) {
   return html`<div class="page-body">
     <${PageHead} crumbs=${[{ label: "Reporting", href: "/reporting" }, { label: "QAQC Charts", href: "/reporting" }, { label: c.title }]} title=${c.title} />
     <div class="toolbar">
-      <select aria-label="Project" value=${pid} onChange=${(e) => setPid(e.target.value)}><option value="">All projects</option>${(projects.data?.items || []).map((p) => html`<option value=${p.id}>${p.name}</option>`)}</select>
-      <select aria-label="Analyte" value=${analyte} onChange=${(e) => setAid(e.target.value)}>${(cfg.data?.analytes || []).map((a) => html`<option value=${a.id}>${a.code} (${a.unit})</option>`)}</select>
-      ${c.kind === "standard" && html`<select aria-label="Reference material" value=${crmCode} onChange=${(e) => setCrm(e.target.value)}>${(cfg.data?.crms || []).filter((x) => x.kind === "standard").map((x) => html`<option value=${x.code}>${x.code}</option>`)}</select>`}
+      <select aria-label="Project" value=${pid} onChange=${(e) => setPid(e.target.value)}><option value="">All projects</option>${(projects.data?.items || []).map((p) => html`<option key=${p.id} value=${p.id}>${p.name}</option>`)}</select>
+      <select aria-label="Analyte" value=${analyte} onChange=${(e) => setAid(e.target.value)}>${(cfg.data?.analytes || []).map((a) => html`<option key=${a.id} value=${a.id}>${a.code} (${a.unit})</option>`)}</select>
+      ${c.kind === "standard" && html`<select aria-label="Reference material" value=${crmCode} onChange=${(e) => setCrm(e.target.value)}>${(cfg.data?.crms || []).filter((x) => x.kind === "standard").map((x) => html`<option key=${x.code} value=${x.code}>${x.code}</option>`)}</select>`}
       <span class="spacer"></span>${data && html`<span class="small muted">${data.points.length} point(s)</span>`}</div>
     <div class="card"><div class="card-body">${chartEl}</div></div>
     <div class="row small">${Object.entries(STATUS_LABEL).slice(1, 4).map(([k, v]) => html`<span class="row"><${Dot} s=${k} />${v}</span>`)}</div>

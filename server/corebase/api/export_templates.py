@@ -59,6 +59,8 @@ def _clean(d: dict, project_id: str, cur_options: str | None = None) -> dict:
     if "shared" in d:
         out["shared"] = 1 if d["shared"] else 0
     if "includeFiles" in d:
+        if not isinstance(d["includeFiles"], bool):
+            raise ApiError(422, "INVALID", "includeFiles must be true or false.")
         out["include_files"] = 1 if d["includeFiles"] else 0
     from ..jobs import ENCODINGS, QUOTINGS
     if "quoting" in d:
@@ -74,8 +76,14 @@ def _clean(d: dict, project_id: str, cur_options: str | None = None) -> dict:
         for k in OPTION_KEYS:
             if k in d:
                 cur[k] = d[k]
-        if any(x not in ("csv", "xlsx") for x in cur.get("destinations") or ["csv"]):
+        for k in ("includeMetadata", "includeChildFiles", "includeSystemFields", "includeId"):   # C12
+            if k in d and not isinstance(d[k], bool):
+                raise ApiError(422, "INVALID", f"{k} must be true or false.")
+        dest = cur.get("destinations") or ["csv"]
+        if not isinstance(dest, list) or not dest or any(x not in ("csv", "xlsx") for x in dest):
             raise ApiError(422, "INVALID", "Destination must be CSV Files and/or Excel Files.")
+        if (cur.get("grid") or "default") != "default" and not g.db.one("SELECT id FROM grids WHERE id = ?", [cur["grid"]]):
+            raise ApiError(422, "INVALID", "Unknown grid.")   # C8
         out["options"] = dumps(cur)
     if "dateFormat" in d:
         out["date_format"] = d["dateFormat"] if d["dateFormat"] in ("iso", "mdy", "dmy") else "iso"
@@ -97,9 +105,11 @@ def _clean(d: dict, project_id: str, cur_options: str | None = None) -> dict:
                 raise ApiError(422, "INVALID", "Each output file needs a name.")
             ok = cols.get(f["source"], set())
             labels = {str(k): str(v).strip() for k, v in (f.get("labels") or {}).items()
-                      if str(v).strip() and (k in ("hole", "from", "to", "depth", "grid", "x", "y", "z") or k in ok)}
+                      if str(v).strip() and (k in ("hole", "from", "to", "depth", "grid", "x", "y", "z") or k in ok or "." in k)}
             files.append({"id": f.get("id") or new_id(), "name": name, "source": f["source"],
-                          "columns": [c for c in f.get("columns") or [] if c in ok],
+                          # OBS-024: own columns, merged "{tableId}.{columnId}" columns and <sample_result_columns>
+                          "columns": [c for c in f.get("columns") or [] if c in ok or c == "<sample_result_columns>" or
+                                      ("." in c and c.split(".", 1)[1] in cols.get(c.split(".", 1)[0], set()))],
                           # B19: removing every column keeps the file to its key columns, not all columns
                           "allColumns": bool(f.get("allColumns", not f.get("columns"))), "labels": labels})
         out["files"] = dumps(files)

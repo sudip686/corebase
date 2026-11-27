@@ -57,6 +57,21 @@ def _merge_vals(table: dict, current: dict, raw) -> dict:
     return out
 
 
+def reject_hidden(defs: list[dict], old: dict, new: dict, db=None) -> None:
+    """C17 / BR-LST-02: hidden list values stay valid where already stored, but can't be newly entered —
+    the same rule import applies (active values only)."""
+    db = db or g.db
+    for d in defs:
+        if d.get("type") != "list" or not d.get("list_id"):
+            continue
+        v = new.get(d["id"])
+        if v in (None, "") or v == old.get(d["id"]):
+            continue
+        r = db.one("SELECT active FROM list_values WHERE list_id = ? AND value = ?", [d["list_id"], v])
+        if r and not r["active"]:
+            raise ApiError(422, "HIDDEN_VALUE", f"{v} is a hidden value of this list and can't be entered for new data.")
+
+
 def enforce(hole: dict, table: dict, touched: list[str], db=None) -> None:
     """One gate for every write path (grid save, Create Rows, Copy, Merge, Split, Insert, Clone, Import):
     sample numbers unique in the project, and BLOCK issues (Block rules, overlap policy 'reject') reject
@@ -124,6 +139,7 @@ def batch(hid: str, tid: str):
             frm = _depth(u["from"]) if "from" in u else cur["depth_from"]
             to = _depth(u["to"]) if "to" in u else cur["depth_to"]
             vals = _merge_vals(table, loads(cur["vals"], {}), u.get("values")) if "values" in u else loads(cur["vals"], {})
+            reject_hidden(table["columns"], loads(cur["vals"], {}), vals)
             if table["rule_type"] != "interval":
                 to = None
             if table["rule_type"] == "data":
@@ -137,6 +153,7 @@ def batch(hid: str, tid: str):
             history(g.db, g.user, "row", rid, cur, upd)
         else:
             vals = _clean_vals(table, u.get("values"))
+            reject_hidden(table["columns"], {}, vals)
             frm, to = _depth(u.get("from")), _depth(u.get("to"))
             if table["rule_type"] != "interval":
                 to = None

@@ -108,6 +108,7 @@ def preview_import(pid: str):
                  "fields": [{"id": c["id"], "name": c["name"], "type": c["type"], "required": c.get("required", False)}
                             for c in t["columns"]]} for t in b["tables"]]
     files = []
+    existing: dict[str, str] = {}
     for fname, data in _expanded(request.files.getlist("files")):
         rows = read_csv(data)
         if not rows:
@@ -116,13 +117,20 @@ def preview_import(pid: str):
         head = [h.strip() for h in rows[0]]
         plan = plan_file(head, {}, b["header"]["fields"], b["tables"])
         col = lambda i: head[i] if i is not None else ""  # noqa: E731
+        if plan["hole_idx"] is not None:   # C3: tell the dialog which holes already exist
+            for r in rows[1:]:
+                n = (r[plan["hole_idx"]] if plan["hole_idx"] < len(r) else "").strip()
+                if n and n.lower() not in existing:
+                    if g.db.one("SELECT id FROM holes WHERE project_id = ? AND activity_id = ? AND LOWER(hole_number) = ?",
+                                [pid, activity_id, n.lower()]):
+                        existing[n.lower()] = n
         files.append({"name": fname, "columns": head, "sample": rows[1:4], "rowCount": max(0, len(rows) - 1),
                       "error": plan["error"][1] if plan["error"] else None,
                       "mapping": {"target": plan["target"], "holeColumn": col(plan["hole_idx"]),
                                   "fromColumn": col(plan["from_idx"]), "toColumn": col(plan["to_idx"]),
                                   "columns": {head[i]: d["id"] for i, d in plan["colmap"].items()} |
                                              {h: "" for h in plan["unmapped"]}}})
-    return jsonify(targets=targets, files=files)
+    return jsonify(targets=targets, files=files, existingHoles=sorted(existing.values()))
 
 
 EXPORT_KEYS = {"holeIds", "templateId", "idempotencyKey", "destinations", "grid", "encoding", "dateFormat", "quoting",

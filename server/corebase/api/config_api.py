@@ -4,7 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, g, jsonify, request
 
 from ..db import dumps, loads, new_id, now
-from ..errors import ApiError
+from ..errors import ApiError, content_disposition
 from ..security import admin_required
 from ..services import emit, header_def, serialize_activity, serialize_table
 
@@ -585,7 +585,7 @@ def export_list(lid: str):
     for v in g.db.all("SELECT * FROM list_values WHERE list_id = ? ORDER BY sort", [lid]):
         w.writerow([v["value"], v["description"] or "", v["colour"] or "", "TRUE" if v["active"] else "FALSE"])
     return Response("﻿" + buf.getvalue(), mimetype="text/csv",
-                    headers={"Content-Disposition": f'attachment; filename="List Export - {l["name"]}.csv"'})
+                    headers={"Content-Disposition": content_disposition(f"List Export - {l['name']}.csv")})
 
 
 @bp.post("/config/lists/<lid>/import")

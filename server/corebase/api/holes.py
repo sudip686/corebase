@@ -29,15 +29,18 @@ def _activity_in_project(project_id: str, activity_id: str) -> dict:
 
 
 def next_hole_number(activity: dict, project_id: str) -> str:
-    """MX-000, MX-001 … skipping numbers already taken in this project + activity."""
-    n = activity["next_number"]
-    prefix = activity["prefix"] or "MX"
-    while True:
-        cand = f"{prefix}-{n:03d}"
-        if not number_taken(project_id, activity["id"], cand):
-            g.db.update("activities", activity["id"], {"next_number": n + 1})
-            return cand
-        n += 1
+    """MX-000, MX-001 … skipping numbers already taken in this project + activity.
+    C6: the counter is claimed with compare-and-swap, so concurrent "New" clicks each get their own number."""
+    for _ in range(50):
+        a = g.db.one("SELECT next_number, prefix FROM activities WHERE id = ?", [activity["id"]])
+        n = a["next_number"]
+        prefix = a["prefix"] or "MX"
+        while number_taken(project_id, activity["id"], f"{prefix}-{n:03d}"):
+            n += 1
+        if g.db.execute("UPDATE activities SET next_number = ? WHERE id = ? AND next_number = ?",
+                        [n + 1, activity["id"], a["next_number"]]) == 1:
+            return f"{prefix}-{n:03d}"
+    raise ApiError(409, "CONFLICT", "Too many drill holes are being created at once. Try again.")
 
 
 def number_taken(project_id: str, activity_id: str, number: str, exclude: str | None = None, db=None) -> dict | None:
@@ -255,6 +258,8 @@ def save_header(hid: str):
                 vals.pop(fid, None)
             else:
                 vals[fid] = cv
+        from .rows import reject_hidden
+        reject_hidden(header["fields"], before, vals)
         upd = {"header_values": dumps(vals), "version": hole["version"] + 1, "updated_by": g.user["id"],
                "updated_at": now()}
         sets = ", ".join(f"{c} = ?" for c in upd)
@@ -420,9 +425,9 @@ def download(fid: str):
             raise ApiError(404, "NOT_FOUND", "Not found.")
     if f["expired"]:
         raise ApiError(410, "EXPIRED", "This file has expired.")
-    safe = f["filename"].replace('"', "")
+    from ..errors import content_disposition
     return Response(blob(f["data"]), mimetype=f["mime"] or "application/octet-stream",
-                    headers={"Content-Disposition": f'attachment; filename="{safe}"'})
+                    headers={"Content-Disposition": content_disposition(f["filename"])})
 
 
 @bp.post("/holes/<hid>/clone")
@@ -444,7 +449,9 @@ def clone(hid: str):
     table_ids = [t for t in requested if t in writable or t == "coordinates"]
     number = (d.get("holeNumber") or "").strip()
     if not number and not activity["auto_increment"]:
-        number = f"{hole['hole_number']}-copy"
+        number, k = f"{hole['hole_number']}-copy", 2   # C7: -copy, -copy-2, -copy-3 …
+        while number_taken(hole["project_id"], hole["activity_id"], number):
+            number, k = f"{hole['hole_number']}-copy-{k}", k + 1
     vals = loads(hole["header_values"], {})
     a = g.db.one("SELECT header_id FROM activities WHERE id = ?", [hole["activity_id"]])
     header = header_def(g.db, a["header_id"] if a else None) or {"fields": []}

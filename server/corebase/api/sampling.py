@@ -11,7 +11,7 @@ from flask import Blueprint, Response, g, jsonify, request
 
 from ..db import dumps, loads, new_id, now
 from ..domain import qaqc
-from ..errors import ApiError
+from ..errors import ApiError, content_disposition
 from ..jobs import read_csv, store_file, xlsx_sheets
 from ..security import admin_required, login_required, require_hole, require_project
 from ..services import activity_bundle, emit, rows_for, user_name
@@ -492,7 +492,7 @@ def submittal(did):
     for s in info["samples"]:
         w.writerow([s["sampleId"], s["type"], s["crm"], s["holeNumber"], s["from"] or "", s["to"] or ""])
     return Response("﻿" + buf.getvalue(), mimetype="text/csv",
-                    headers={"Content-Disposition": f'attachment; filename="{info["number"]} submittal.csv"'})
+                    headers={"Content-Disposition": content_disposition(f"{info['number']} submittal.csv")})
 
 
 # ---------------------------------------------------------------- certificates

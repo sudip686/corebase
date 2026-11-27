@@ -8,9 +8,9 @@ function LinkObject({ onClose, onLink }) {
   const p = projects.data?.items.find((x) => x.id === pid); const h = holes.data?.items.find((x) => x.id === hid);
   return html`<${Modal} title="Link to Object" icon="folder" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button>
     <button class="btn primary" disabled=${!pid} onClick=${() => { onLink(h ? { holeId: hid, label: `${p.name} / ${h.activityName} / ${h.holeNumber}` } : { projectId: pid, label: p.name }); onClose(); }}>Link</button>`}>
-    <${Field} label="Project"><select value=${pid} onChange=${(e) => { setPid(e.target.value); setHid(""); }}><option value="">Select…</option>${(projects.data?.items || []).map((x) => html`<option value=${x.id}>${x.name}</option>`)}</select></${Field}>
+    <${Field} label="Project"><select value=${pid} onChange=${(e) => { setPid(e.target.value); setHid(""); }}><option value="">Select…</option>${(projects.data?.items || []).map((x) => html`<option key=${x.id} value=${x.id}>${x.name}</option>`)}</select></${Field}>
     <${Field} label="Object Type"><select disabled><option>Drill hole</option></select></${Field}>
-    <${Field} label="Drill hole"><select value=${hid} disabled=${!pid} onChange=${(e) => setHid(e.target.value)}><option value="">(whole project)</option>${(holes.data?.items || []).map((x) => html`<option value=${x.id}>${x.holeNumber} — ${x.activityName}</option>`)}</select></${Field}>
+    <${Field} label="Drill hole"><select value=${hid} disabled=${!pid} onChange=${(e) => setHid(e.target.value)}><option value="">(whole project)</option>${(holes.data?.items || []).map((x) => html`<option key=${x.id} value=${x.id}>${x.holeNumber} — ${x.activityName}</option>`)}</select></${Field}>
     <div class="small muted">* Users with no access to this linked object will be removed from the 'Visible By' list</div>
   </${Modal}>`;
 }
@@ -59,11 +59,11 @@ export function PostList({ items, onChange }) {
   return html`<div style="display:flex;flex-direction:column;gap:4px">${items.map((p) => html`<${PostCard} key=${p.id} p=${p} onChange=${onChange} />`)}</div>`;
 }
 
-export function PostsTab() {
+export function PostsTab({ holeId = "" }) {
   const [page, setPage] = useState(1); const [size, setSize] = useState(20); const [q, setQ] = useState("");
-  const ld = useLoad(() => api.get(`/posts?page=${page}&size=${size}&q=${encodeURIComponent(q)}`), [page, size, q]);
-  return html`<div class="toolbar"><${Pager} page=${page} size=${size} total=${ld.data?.total || 0} onPage=${setPage} onSize=${(s) => { setSize(s); setPage(1); }} /><span class="spacer"></span><${Search} value=${q} onInput=${setQ} /></div>
+  const ld = useLoad(() => api.get(`/posts?page=${page}&size=${size}&holeId=${holeId}&q=${encodeURIComponent(q)}`), [page, size, q, holeId]);
+  return html`<div class="contents"><div class="toolbar"><${Pager} page=${page} size=${size} total=${ld.data?.total || 0} onPage=${setPage} onSize=${(s) => { setSize(s); setPage(1); }} /><span class="spacer"></span><${Search} value=${q} onInput=${setQ} /></div>
     <div class="home"><div class="card"><div class="card-body">${ld.error ? html`<${ErrorBox} error=${ld.error} />` : !ld.data ? html`<${Loading} />`
       : ld.data.items.length ? html`<${PostList} items=${ld.data.items} onChange=${ld.reload} />` : html`<${Empty} icon="msg" title="No Posts Matched Your Search." />`}</div></div>
-      <div class="card"><div class="card-title">New Post</div><div class="card-body"><${PostComposer} startOpen onPosted=${ld.reload} /></div></div></div>`;
+      <div class="card"><div class="card-title">New Post</div><div class="card-body"><${PostComposer} startOpen onPosted=${ld.reload} /></div></div></div></div>`;
 }

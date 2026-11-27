@@ -35,7 +35,7 @@ export function Markdown({ text, holes }) {
       while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { if (!/^\s*\|[\s:|-]+\|\s*$/.test(lines[i])) rows.push(lines[i].trim().slice(1, -1).split("|").map((c) => c.trim())); i++; }
       const [head, ...body] = rows;
       blocks.push(html`<div class="ai-tablewrap"><table class="grid"><thead><tr>${head.map((c) => html`<th>${inline(c, holes)}</th>`)}</tr></thead>
-        <tbody>${body.map((r) => html`<tr>${r.map((c) => html`<td>${inline(c, holes)}</td>`)}</tr>`)}</tbody></table></div>`);
+        <tbody>${body.map((r) => html`<tr key=${r.id ?? r.code ?? r.value ?? r.name}>${r.map((c) => html`<td>${inline(c, holes)}</td>`)}</tr>`)}</tbody></table></div>`);
       continue;
     }
     if (/^\s*([-*]|\d+\.)\s+/.test(l)) {

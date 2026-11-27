@@ -16,8 +16,8 @@ def page_args() -> tuple[int, int]:
         size = int(request.args.get("size", 20))
     except ValueError:
         raise ApiError(422, "INVALID", "page and size must be numbers") from None
-    if size not in (10, 20, 50, 100):
-        size = 20
+    if not 1 <= size <= 100:   # C29: say so instead of silently using 20
+        raise ApiError(422, "INVALID", "size must be between 1 and 100.")
     return page, size
 
 
@@ -139,10 +139,24 @@ def events():
         all_ev = [e for e in all_ev if q in f"{e['description']} {e['user']} {e.get('targetPath') or ''}".lower()]
     if request.args.get("user"):
         all_ev = [e for e in all_ev if e["user"] == request.args["user"]]
-    if request.args.get("from"):
-        all_ev = [e for e in all_ev if (e["date"] or "") >= request.args["from"]]
-    if request.args.get("to"):
-        all_ev = [e for e in all_ev if (e["date"] or "")[:10] <= request.args["to"]]
+    # C21: From/To are the user's local calendar days (tz = browser offset in minutes, as getTimezoneOffset()).
+    from datetime import date, datetime, timedelta, timezone
+    try:
+        tz = timezone(-timedelta(minutes=int(request.args.get("tz") or 0)))
+        def bound(k, days=0):
+            v = request.args.get(k)
+            if not v:
+                return None
+            d0 = datetime.combine(date.fromisoformat(v), datetime.min.time(), tz) + timedelta(days=days)
+            return d0.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        lo, hi = bound("from"), bound("to", 1)
+    except ValueError:
+        raise ApiError(422, "INVALID", "Dates must be YYYY-MM-DD.") from None
+    norm = lambda x: (x or "").replace("+00:00", "Z")  # noqa: E731
+    if lo:
+        all_ev = [e for e in all_ev if norm(e["date"]) >= lo]
+    if hi:
+        all_ev = [e for e in all_ev if norm(e["date"]) < hi]
     return jsonify(items=all_ev[(page - 1) * size: page * size], page=page, size=size, total=len(all_ev))
 
 
