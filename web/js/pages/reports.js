@@ -8,13 +8,13 @@ export function ReportsList() {
   const ld = useLoad(() => api.get("/reports?size=100"), []);
   const [del, setDel] = useState(null);
   const items = ld.data?.items || [];
-  return html`<div class="toolbar"><span class="muted small">${items.length} reports</span><span class="spacer"></span>
+  return html`<div class="contents"><div class="toolbar"><span class="muted small">${items.length} reports</span><span class="spacer"></span>
       <button class="btn primary" onClick=${() => navigate("/reporting/reports/new")}><${Icon} name="plus" />New</button></div>
     <div class="card">${!ld.data ? html`<${Loading} />` : !items.length ? html`<${Empty} icon="chart" title="No Custom Reports Yet." text="Create a report to summarise header or table data across a project and download it as CSV or Excel." />`
       : html`<table class="grid"><thead><tr><th>Name</th><th>Project</th><th>Description</th><th>Created By</th><th>Modified On</th><th class="menu"></th></tr></thead><tbody>
         ${items.map((r) => html`<tr><td><a href=${"#/reporting/reports/" + r.id}>${r.name}</a></td><td>${r.projectName}</td><td>${r.description}</td><td>${r.createdBy}</td><td>${fmtDate(r.modifiedOn)}</td>
           <td class="menu"><${Menu} items=${[{ label: "Open", icon: "edit", onClick: () => navigate("/reporting/reports/" + r.id) }, { label: "Delete", icon: "trash", disabled: !r.canEdit, onClick: () => setDel(r) }]} /></td></tr>`)}</tbody></table>`}</div>
-    ${del && html`<${TypedDelete} title="Delete Report" what="report" name=${del.name} onClose=${() => setDel(null)} onConfirm=${() => api.del(`/reports/${del.id}`).then(() => { toast("Report deleted"); ld.reload(); })} />`}`;
+    ${del && html`<${TypedDelete} title="Delete Report" what="report" name=${del.name} onClose=${() => setDel(null)} onConfirm=${() => api.del(`/reports/${del.id}`).then(() => { toast("Report deleted"); ld.reload(); })} />`}</div>`;
 }
 
 export function ReportEditor({ id }) {

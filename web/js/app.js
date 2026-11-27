@@ -109,8 +109,14 @@ function Shell({ user, onLogout, children, path }) {
   </div>`;
 }
 
+// MX-style addresses (OBS-008/015/029/033) resolve to the same pages
+const MX_SETTINGS = /^\/configuration\/(logging|activity-project|account|sampling-config)\/([^/]+)(\/.*)?$/;
 function route(path, query, user) {
   let m;
+  if ((m = path.match(/^\/projects\/([^/]+)\/drillhole\/([^/]+)\/view\/([^/]+)$/))) return html`<${HolePage} key=${m[2]} holeId=${m[2]} sheet=${m[3]} user=${user} />`;
+  if ((m = path.match(/^\/projects\/([^/]+)\/drillhole\/([^/]+)$/))) return html`<${HolePage} key=${m[2]} holeId=${m[2]} sheet=${query.sheet || "header"} user=${user} />`;
+  if ((m = path.match(/^\/projects\/([^/]+)\/sample-dispatch$/))) return html`<${DrillHolesPage} key=${m[1]} projectId=${m[1]} tab="dispatch" user=${user} />`;
+  if ((m = path.match(MX_SETTINGS))) return route(`/configuration/${m[2]}${m[3] || ""}`, query, user);
   if (path === "/home" || path === "/") return html`<${HomePage} user=${user} />`;
   if (path === "/projects") return html`<${ProjectsPage} user=${user} />`;
   if ((m = path.match(/^\/projects\/([^/]+)(\/drillhole)?$/))) return html`<${DrillHolesPage} key=${m[1]} projectId=${m[1]} tab=${query.tab || "holes"} user=${user} />`;
@@ -136,10 +142,10 @@ function App() {
   }, []);
   if (user === undefined) return html`<div class="boot">Loading CoreBase…</div>`;
   if (!user || path === "/login") {
-    return html`<${Login} onLogin=${(u) => { session.user = u; setUser(u); if (path === "/login") navigate("/home"); }} /><${Toasts} />`;
+    return html`<div class="contents"><${Login} onLogin=${(u) => { session.user = u; setUser(u); if (path === "/login") navigate("/home"); }} /><${Toasts} /></div>`;
   }
   const logout = () => { session.token = null; session.user = null; setUser(null); navigate("/login"); };
-  return html`<${Shell} user=${user} path=${path} onLogout=${logout}>${route(path, query, user)}</${Shell}><${Toasts} />`;
+  return html`<div class="contents"><${Shell} user=${user} path=${path} onLogout=${logout}>${route(path, query, user)}</${Shell}><${Toasts} /></div>`;
 }
 
 addEventListener("unhandledrejection", (e) => toastError(e.reason));

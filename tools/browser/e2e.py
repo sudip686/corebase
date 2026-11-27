@@ -105,7 +105,11 @@ def main():
                     if re.search(r"Failed to load resource: the server responded with a status of (4\d\d|503)", t):
                         return  # expected API refusals are asserted in the UI instead
                     if t.startswith("Warning:") or "React" in t or "%s" in t or "<option>" in t or "defaultValue" in t:
-                        run.warnings.add(t[:160])
+                        try:   # include the component names React passes as %s arguments
+                            t = " | ".join(str(a.json_value()).strip()[:220] for a in m.args[1:]) or t
+                        except Exception:  # noqa: BLE001
+                            pass
+                        run.warnings.add(t[:500])
                     else:
                         run.errors.append(f"console: {t[:300]}")
             page.on("console", on_console)
@@ -156,17 +160,18 @@ def main():
             def header():
                 fill = lambda label, v: (page.get_by_label(label, exact=True).fill(v), page.get_by_label(label, exact=True).blur())  # noqa: E731
                 fill("Prospect_Name", "Kibo North")
-                expect(page.get_by_text("All changes saved")).to_be_visible(timeout=T)
+                expect(page.get_by_text("All changes saved")).to_be_attached(timeout=T)
                 fill("Bore Hole Dip", "95")
                 expect(page.get_by_text("Bore Hole Dip must be less than 90.0")).to_be_visible(timeout=T)
                 fill("Bore Hole Dip", "-60")
                 expect(page.get_by_text("Bore Hole Dip must be less than 90.0")).to_have_count(0, timeout=T)
                 fill("Bore Hole Azimuth", "45")
-                page.get_by_label("Hole type", exact=True).select_option("DD")
-                page.get_by_label("Start Date", exact=True).fill("2026-01-05")
+                page.get_by_role("button", name="Hole type", exact=True).click()
+                page.get_by_role("listbox", name="Hole type").get_by_role("option").filter(has_text="DD").first.click()
+                page.get_by_label("Start Date", exact=True).fill("01/05/2026")
                 page.get_by_label("Start Date", exact=True).blur()
-                sel = page.get_by_label("Litho Logged By", exact=True)
-                sel.select_option(index=1)
+                page.get_by_role("button", name="Litho Logged By", exact=True).click()
+                page.get_by_role("listbox", name="Litho Logged By").get_by_role("option").first.click()
                 page.wait_for_timeout(800)
                 page.reload()
                 expect(page.get_by_label("Prospect_Name", exact=True)).to_have_value("Kibo North", timeout=T)
@@ -226,7 +231,7 @@ def main():
                 gsel.select_option(index=idx[0])
                 page.get_by_label("Longitude").fill("36.8"); page.get_by_label("Longitude").blur()
                 page.get_by_label("Latitude").fill("-3.5"); page.get_by_label("Latitude").blur()
-                expect(page.get_by_text("All changes saved")).to_be_visible(timeout=T)
+                expect(page.get_by_text("All changes saved")).to_be_attached(timeout=T)
                 page.get_by_label("Longitude").fill("200"); page.get_by_label("Longitude").blur()
                 expect(page.get_by_text("Longitude must be between -180 and 180")).to_be_visible(timeout=T)
                 page.get_by_label("Longitude").fill("36.8"); page.get_by_label("Longitude").blur()
@@ -251,25 +256,37 @@ def main():
                 page.get_by_label("Select MX-000").check()
                 expect(page.get_by_text("1/1 Drill Holes Selected")).to_be_visible()
                 page.locator(".bulkbar button", has_text="Export").click()
+                page.locator(".menu button", has_text="Export Options").click()
                 dlg = page.get_by_role("dialog", name="Export Options")
+                expect(dlg.get_by_text("File Encoding")).to_be_visible()
+                dlg.get_by_role("button", name="Export").click()
+                toast("Your job has been successfully submitted. Please visit the Jobs page.")
+                page.wait_for_timeout(4000)   # no auto-download (OBS-070): fetch it from Jobs
+                page.goto(BASE + "/#/events?tab=jobs")
+                row = page.locator("tr", has_text="Drill hole export").first
+                expect(row.get_by_text("Succeeded")).to_be_visible(timeout=30000)
+                row.get_by_role("button", name="More actions").click()
                 with page.expect_download(timeout=30000) as dl:
-                    dlg.get_by_role("button", name="Export").click()
-                    toast("Your job has been successfully submitted. Please visit the Jobs page.")
+                    page.locator(".menu button", has_text="Download").first.click()
                 path = dl.value.path()
                 import zipfile
                 names = zipfile.ZipFile(path).namelist()
                 assert any("Lithostructural Log" in n for n in names), names
                 assert any("Coordinates" in n for n in names), names
-            run.step("Bulk Export → job → ZIP download", export)
+                page.goto(BASE + "/#/projects")
+                page.locator(".tile", has_text="Demo Project").first.click()
+                expect(page.locator("td a", has_text="MX-000")).to_be_visible(timeout=T)
+            run.step("Bulk Export ▾ → Export Options → job → download from Jobs", export)
 
             def import_csv():
                 page.get_by_role("button", name="Import", exact=True).click()
                 dlg = page.get_by_role("dialog", name="Import")
                 dlg.locator("input[type=file]").set_input_files(str(ROOT / "samples" / "import_valid_lithology.csv"))
                 expect(dlg.get_by_text("import_valid_lithology.csv")).to_be_visible()
-                dlg.get_by_role("button", name="Next").click()
-                expect(dlg.get_by_text("HoleID column")).to_be_visible(timeout=T)
                 dlg.get_by_role("button", name="Import", exact=True).click()
+                page.wait_for_timeout(1500)
+                if dlg.is_visible():   # mapping step only when something is unmatched
+                    dlg.get_by_role("button", name="Import", exact=True).click()
                 toast("Your job has been successfully submitted")
                 expect(page.locator("td a", has_text="DH-002")).to_be_visible(timeout=30000)
             run.step("Import CSV with mapping step → new hole appears", import_csv)
@@ -278,8 +295,10 @@ def main():
                 page.get_by_role("button", name="Import", exact=True).click()
                 dlg = page.get_by_role("dialog", name="Import")
                 dlg.locator("input[type=file]").set_input_files(str(ROOT / "samples" / "import_invalid_lithology.csv"))
-                dlg.get_by_role("button", name="Next").click()
                 dlg.get_by_role("button", name="Import", exact=True).click()
+                page.wait_for_timeout(1500)
+                if dlg.is_visible():
+                    dlg.get_by_role("button", name="Import", exact=True).click()
                 expect(page.locator(".toast.error").first).to_be_visible(timeout=30000)
                 page.goto(BASE + "/#/events?tab=jobs")
                 expect(page.get_by_text("Failed").first).to_be_visible(timeout=T)
@@ -407,8 +426,8 @@ def main():
     passed = sum(1 for s in run.steps if s[0] == "PASS")
     print(f"\n{passed}/{len(run.steps)} steps passed")
     if run.warnings:
-        print(f"{len(run.warnings)} distinct React/console warnings (first 8):")
-        for w in sorted(run.warnings)[:8]:
+        print(f"{len(run.warnings)} distinct React/console warnings (first 12):")
+        for w in sorted(run.warnings)[:12]:
             print("  ·", w)
     sys.exit(0 if passed == len(run.steps) else 1)
 

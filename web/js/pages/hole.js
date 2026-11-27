@@ -1,6 +1,6 @@
 // SCR-05 Hole header + SCR-07 interval/depth/data table grid (AG Grid Community).
 import { html, useState, useEffect, useRef, useCallback, api, useLoad, Loading, ErrorBox, Icon, PageHead, Panel, Section, Menu, Modal, Field,
-  TypedDelete, navigate, toast, toastError, STATUS, STATE, downloadFile } from "../lib.js";
+  TypedDelete, navigate, toast, toastError, STATUS, STATE, downloadFile, fmtDateTime, ListPicker, DateInput } from "../lib.js";
 import { CoordinatesForm } from "./coords.js";
 import { AssaySheet } from "./sampling.js";
 import { ChangeState, RenameHole, ExportOptions, exportHoles, HoleProperties, CloneHole } from "./drillholes.js";
@@ -19,12 +19,11 @@ function HeaderField({ def, value, issues, lists, disabled, onCommit, file, hole
   let input;
   if (def.type === "list") {
     const opts = (lists[def.list_id] || []).filter((o) => o.active || o.value === value);
-    input = html`<select ...${common} value=${local} onChange=${(e) => { setLocal(e.target.value); commit(e.target.value); }}>
-      <option value="">${def.name}</option>${opts.map((o) => html`<option value=${o.value}>${o.value}${o.description ? " – " + o.description : ""}</option>`)}</select>`;
+    input = html`<${ListPicker} label=${def.name} placeholder=${def.name} value=${local} options=${opts} disabled=${common.disabled} onPick=${(v) => { setLocal(v); commit(v); }} />`;
   } else if (def.type === "checkbox") {
     input = html`<label class="check"><input type="checkbox" ...${common} checked=${!!value} onChange=${(e) => commit(e.target.checked)} />${def.name}</label>`;
   } else if (def.type === "date") {
-    input = html`<input type="date" ...${common} value=${local} onInput=${(e) => setLocal(e.target.value)} onChange=${(e) => commit(e.target.value)} onBlur=${(e) => commit(e.target.value)} />`;
+    input = html`<${DateInput} label=${def.name} value=${value} disabled=${common.disabled} onCommit=${(v) => { focused.current = false; onCommit(def.id, v); }} />`;
   } else if (def.type === "file") {
     input = html`<div class="row">${file ? html`<a onClick=${() => downloadFile(file.id)}><${Icon} name="file" size="14" /> ${file.filename}</a>
         ${!disabled && html`<button class="iconbtn" aria-label="Remove file" onClick=${() => onFile(def.id, null)}><${Icon} name="x" size="14" /></button>`}`
@@ -59,7 +58,7 @@ function HeaderForm({ hole, setHole, editable }) {
   const sections = [];
   for (const f of fields) { const s = f.section || "Section"; let g = sections.find((x) => x.name === s); if (!g) sections.push(g = { name: s, fields: [] }); g.fields.push(f); }
   return html`<div style="display:flex;flex-direction:column;gap:12px">
-    <div class="saving" aria-live="polite">${saving}</div>
+    <div class="saving sr-only" aria-live="polite">${saving}</div>
     ${sections.map((s) => html`<div><div class="section-title">${s.name}</div><div class="section-block"><div class="form-grid">
       ${s.fields.map((f) => html`<${HeaderField} key=${f.id} def=${f} value=${hole.headerValues[f.id]} issues=${issueFor(hole.headerIssues, f.id)}
         lists=${hole.bundle.lists} disabled=${!editable} onCommit=${commit} file=${hole.files[f.id]} holeId=${hole.id} onFile=${onFile} />`)}</div></div></div>`)}
@@ -71,14 +70,26 @@ function HeaderForm({ hole, setHole, editable }) {
 const BLANK = "__blank__";
 let tmpSeq = 0;
 
+function passes(f, r) {
+  if (!f || r.blank) return !f;
+  const iss = r.issues || [];
+  if (f.mode === "errors") return iss.some((i) => i.severity === "error" || i.severity === "block");
+  if (f.mode === "warnings") return iss.some((i) => i.severity === "warning");
+  if (f.mode === "overlap") { const a = +f.row.from, b = +f.row.to, x = +r.from, y = +r.to; return r.id === f.row.id || (r.from !== "" && r.to !== "" && x < b && y > a); }
+  return true;
+}
+
 function CreateRows({ table, hole, onClose, onDone }) {
   const actual = Object.entries(hole.headerValues).find(([k]) => /actual depth/i.test(hole.bundle.header.fields.find((f) => f.id === k)?.name || ""))?.[1] || "";
-  const [s, setS] = useState("0"); const [e, setE] = useState(String(actual)); const [i, setI] = useState("1");
-  const valid = s !== "" && e !== "" && i !== "" && +e > +s && +i > 0;
-  const go = () => api.post(`/holes/${hole.id}/tables/${table.id}/rows/generate`, { start: s, end: e, interval: i }).then((r) => { onDone(r); onClose(); toast("Rows created"); }, toastError);
+  const [s, setS] = useState("0"); const [e, setE] = useState(String(actual)); const [i, setI] = useState("1"); const [tgt, setTgt] = useState(false);
+  const target = hole.bundle.activity?.target_depth || "";
+  const valid = s !== "" && i !== "" && +i > 0 && (tgt ? target !== "" && +target > +s : e !== "" && +e > +s);
+  const go = () => api.post(`/holes/${hole.id}/tables/${table.id}/rows/generate`, tgt ? { start: s, interval: i, useTargetDepth: true } : { start: s, end: e, interval: i })
+    .then((r) => { onDone(r); onClose(); toast(r.skipped ? `Rows created; ${r.skipped} existing interval(s) skipped` : "Rows created"); }, toastError);
   return html`<${Modal} title="Create Rows" icon="rows" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!valid} onClick=${go}>Create Rows</button>`}>
     <${Field} label="Start Depth" required><input inputmode="decimal" value=${s} onInput=${(x) => setS(x.target.value)} /></${Field}>
-    <${Field} label="End Depth" required><input inputmode="decimal" value=${e} onInput=${(x) => setE(x.target.value)} /></${Field}>
+    <${Field} label="End Depth" required><input inputmode="decimal" disabled=${tgt} value=${tgt ? target : e} onInput=${(x) => setE(x.target.value)} /></${Field}>
+    <label class="check" title=${target ? `Target depth ${target}` : "The activity has no target depth"}><input type="checkbox" disabled=${!target} checked=${tgt} onChange=${(x) => setTgt(x.target.checked)} />Use target depth</label>
     <${Field} label="Interval" required><input inputmode="decimal" value=${i} onInput=${(x) => setI(x.target.value)} /></${Field}>
   </${Modal}>`;
 }
@@ -117,7 +128,7 @@ function CopyRowsModal({ tables, onClose, onCopy }) {
 function toCsv(rows) { return rows.map((r) => r.map((v) => (/[",\r\n]/.test(v ?? "") ? `"${String(v).replace(/"/g, '""')}"` : v ?? "")).join(",")).join("\r\n"); }
 
 function TableGrid({ hole, table, editable, onState, state, onContext }) {
-  const box = useRef(); const grid = useRef(); const latest = useRef(state); const onlyErrors = useRef(false);
+  const box = useRef(); const grid = useRef(); const latest = useRef(state); const rowFilter = useRef(null);
   latest.current = state;
   const interval = table.rule_type === "interval", depth = table.rule_type === "depth";
   const lists = hole.bundle.lists;
@@ -188,7 +199,7 @@ function TableGrid({ hole, table, editable, onState, state, onContext }) {
       rowSelection: "multiple", suppressRowClickSelection: true, singleClickEdit: false, stopEditingWhenCellsLoseFocus: true,
       enterNavigatesVerticallyAfterEdit: true, tooltipShowDelay: 200, undoRedoCellEditing: true,
       rowClassRules: { "blank-row": (p) => !!p.data.blank },
-      isExternalFilterPresent: () => onlyErrors.current, doesExternalFilterPass: (n) => (n.data.issues || []).length > 0,
+      isExternalFilterPresent: () => !!rowFilter.current, doesExternalFilterPass: (n) => passes(rowFilter.current, n.data),
       onCellValueChanged: (p) => { if (p.oldValue === p.newValue) return; save(p.data); },
       preventDefaultOnContextMenu: true,
       onCellContextMenu: (p) => {
@@ -204,7 +215,15 @@ function TableGrid({ hole, table, editable, onState, state, onContext }) {
   useEffect(() => { grid.current?.setGridOption("rowData", rowsWithBlank(state)); }, [state]);
 
   TableGrid.api = {
-    errorsOnly(v) { onlyErrors.current = v; grid.current.onFilterChanged(); },
+    filter(mode) {
+      // OBS-056 Filters: Intervals Overlapping This Row / Rows With Errors / Rows With Warnings / Clear All
+      if (mode === "overlap") {
+        const focus = grid.current.getSelectedRows().find((r) => !r.blank) || grid.current.getDisplayedRowAtIndex(grid.current.getFocusedCell()?.rowIndex ?? -1)?.data;
+        if (!focus || focus.blank) { toast("Select a row first."); return false; }
+        rowFilter.current = { mode, row: focus };
+      } else rowFilter.current = mode ? { mode } : null;
+      grid.current.onFilterChanged(); return true;
+    },
     nextError(dir) {
       const rows = []; grid.current.forEachNodeAfterFilterAndSort((n) => rows.push(n));
       const cur = grid.current.getFocusedCell()?.rowIndex ?? -1;
@@ -269,7 +288,7 @@ function TableView({ hole, table, editable, reason, panel }) {
     { label: "Insert Row Below", icon: "plus", disabled: ctx.rows.length !== 1, onClick: () => run("/insert", { rowId: ctx.rows[0].id, position: "below" }) },
   ].filter(Boolean);
   const sum = st.data.summary;
-  const ga = { nextError: (d) => TableGrid.api?.nextError(d), errorsOnly: (v) => TableGrid.api?.errorsOnly(v), jump: (d) => TableGrid.api?.jump(d), csv: () => TableGrid.api?.csv() };
+  const ga = { nextError: (d) => TableGrid.api?.nextError(d), filter: (m) => TableGrid.api?.filter(m), jump: (d) => TableGrid.api?.jump(d), csv: () => TableGrid.api?.csv() };
   const yes = (b) => (b ? "Yes" : "No");
   return html`<div class="page" style="gap:0">
     <div style="flex:1;display:flex;flex-direction:column;gap:8px;min-width:0">
@@ -278,7 +297,9 @@ function TableView({ hole, table, editable, reason, panel }) {
         <button class="iconbtn" title="Previous error" aria-label="Previous error" onClick=${() => ga.nextError(-1)}><${Icon} name="chevl" /></button>
         <span class=${"small " + (sum.errors ? "req" : "muted")}>${sum.errors} error${sum.errors === 1 ? "" : "s"}</span>
         <button class="iconbtn" title="Next error" aria-label="Next error" onClick=${() => ga.nextError(1)}><${Icon} name="chevr" /></button>
-        <label class="check small"><input type="checkbox" checked=${errorsOnly} onChange=${(e) => { setErrorsOnly(e.target.checked); ga.errorsOnly(e.target.checked); }} />Show only rows with errors</label>
+        <${Menu} left items=${[["overlap", "Intervals Overlapping This Row"], ["errors", "Rows With Errors"], ["warnings", "Rows With Warnings"]].map(([k, l]) => ({ label: (errorsOnly === k ? "✓ " : "") + l, disabled: k === "overlap" && !isInterval, onClick: () => { if (ga.filter(k)) setErrorsOnly(k); } }))
+          .concat(["-", { label: "Clear All", onClick: () => { ga.filter(null); setErrorsOnly(null); } }])}
+          trigger=${(t) => html`<button class=${"iconbtn" + (errorsOnly ? " on" : "")} title="Filters" aria-label="Filters" onClick=${(e) => { e.stopPropagation(); t(); }}><${Icon} name="filter" /></button>`} />
         <span class="spacer"></span>
         ${editable && sel.length > 0 && html`<button class="btn" onClick=${del}><${Icon} name="trash" />Delete ${sel.length} row${sel.length === 1 ? "" : "s"}</button>`}
       </div>
@@ -293,6 +314,10 @@ function TableView({ hole, table, editable, reason, panel }) {
           <button class="iconbtn" title="Create Rows" aria-label="Create Rows" disabled=${!editable || table.rule_type !== "interval"} onClick=${() => setModal("create")}><${Icon} name="rows" /></button>
           <button class="iconbtn" title="Copy Rows" aria-label="Copy Rows" disabled=${!editable || !isInterval} onClick=${() => setModal("copy")}><${Icon} name="copy" /></button>
           <button class="iconbtn" title="Jump to Depth" aria-label="Jump to Depth" disabled=${table.rule_type === "data"} onClick=${() => setModal("jump")}><${Icon} name="jump" /></button></div></${Section}>
+      ${(() => { const r = sel.length === 1 && st.data.rows.find((x) => x.id === sel[0]); return r && html`<${Section} title="Row Data"><dl>
+        ${isInterval ? html`<dt>From</dt><dd>${r.from}</dd><dt>To</dt><dd>${r.to}</dd>` : table.rule_type === "depth" ? html`<dt>Depth</dt><dd>${r.from}</dd>` : ""}
+        <dt>Created By</dt><dd>${r.createdBy}</dd><dt>Created On</dt><dd>${fmtDateTime(r.createdOn)}</dd><dt>Modified By</dt><dd>${r.modifiedBy}</dd><dt>Modified On</dt><dd>${fmtDateTime(r.modifiedOn)}</dd><dt>Row ID</dt><dd class="small">${r.id}</dd></dl>
+        ${r.issues.map((i, k) => html`<div key=${k} class=${"small " + (i.severity === "warning" ? "muted" : "req")}>${i.message}</div>`)}</${Section}>`; })()}
       <${Section} title="Table Validations"><dl><dt>Linked to Litho</dt><dd>${yes(table.link_lithology)}</dd><dt>Determines Actual Depth</dt><dd>${yes(table.determines_depth)}</dd><dt>Allow Gaps</dt><dd>${yes(table.allow_gaps)}</dd>
         <dt>Allow Overlaps</dt><dd>${yes(table.allow_overlaps)}</dd><dt>Allow Duplicates</dt><dd>${yes(table.allow_duplicates)}</dd>
         <dt>Errors</dt><dd class=${sum.errors ? "req" : ""}>${sum.errors}</dd><dt>Warnings</dt><dd>${sum.warnings}</dd></dl></${Section}>

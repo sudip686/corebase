@@ -34,8 +34,12 @@ def stamp(dt: datetime | None = None) -> str:
     return f"{dt:%Y%m%d} {hour}-{dt:%M-%S} {'AM' if dt.hour < 12 else 'PM'}"
 
 
-def job_name(project_name: str, kind: str) -> str:
-    return f"{project_name} - {stamp()} Drill hole {kind}"
+IMPORT_FAILED = "Import failed due to validation errors. Please download the import log to see the errors."  # OBS-071
+
+
+def job_name(project_name: str, kind: str, activity_name: str | None = None) -> str:
+    # OBS-006: imports are named "{Project} - {Activity} Drill hole import"
+    return f"{project_name} - {activity_name or stamp()} Drill hole {kind}"
 
 
 def store_file(db: Session, filename: str, data: bytes, mime: str, user_id: str | None) -> str:
@@ -433,7 +437,7 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
     log_head = ["file", "line", "hole", "column", "value", "rule_id", "severity", "message"]
     if problems:
         problems.sort(key=lambda x: (str(x[0]), int(x[1] or 0)))  # log in file/line order
-        raise JobError(f"Import failed: {len(problems)} error(s). Nothing was imported. Download the log for details.",
+        raise JobError(IMPORT_FAILED,
                        write_csv([log_head] + problems + warnings).decode("utf-8-sig"))
 
     # commit (single transaction)
@@ -496,7 +500,7 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
                     late.append([f, ln, hn, iss.field or "", "", iss.code, "block", iss.message])
     late += _duplicate_samples(db, project["id"], tables, row_lines)
     if late:
-        raise JobError(f"Import failed: {len(late)} error(s). Nothing was imported. Download the log for details.",
+        raise JobError(IMPORT_FAILED,
                        write_csv([log_head] + late).decode("utf-8-sig"))
     upd = {"status": "succeeded", "progress": 100, "finished_at": now(),
            "error_summary": f"Imported {len(holes_touched)} holes ({created} new)."}

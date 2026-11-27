@@ -36,8 +36,8 @@ export function MapView({ hole }) {
   const ld = useLoad(() => api.get(`/holes/${hole.id}/coordinates`), [hole.id, hole.version]);
   const ll = toLatLon(ld.data);
   if (ld.loading && !ld.data) return html`<div class="muted small">Loading…</div>`;
-  if (!ll) return html`<div class="muted small">No Coordinates</div><a onClick=${() => navigate(`/holes/${hole.id}?sheet=coordinates`)}>Add Coordinates</a>`;
-  return html`<${MapBox} points=${[{ latlon: ll, label: hole.holeNumber }]} /><div class="small muted">${ld.data.grid.name}: ${ld.data.x}, ${ld.data.y}${ld.data.z ? ", " + ld.data.z : ""}</div>`;
+  if (!ll) return html`<div class="contents"><div class="muted small">No Coordinates</div><a onClick=${() => navigate(`/holes/${hole.id}?sheet=coordinates`)}>Add Coordinates</a></div>`;
+  return html`<div class="contents"><${MapBox} points=${[{ latlon: ll, label: hole.holeNumber }]} /><div class="small muted">${ld.data.grid.name}: ${ld.data.x}, ${ld.data.y}${ld.data.z ? ", " + ld.data.z : ""}</div></div>`;
 }
 
 export function CoordinatesForm({ hole, editable, onSaved }) {
@@ -57,7 +57,7 @@ export function CoordinatesForm({ hole, editable, onSaved }) {
   const num = (k, label) => html`<${Field} label=${label} required=${k !== "z"} error=${err(k)}><input inputmode="decimal" disabled=${!editable} value=${c[k]} aria-label=${label}
     onInput=${(e) => setC({ ...c, [k]: e.target.value })} onBlur=${() => commit(c)} onKeyDown=${(e) => e.key === "Enter" && e.target.blur()} /></${Field}>`;
   const ll = toLatLon({ ...c, grid });
-  return html`<div style="display:flex;flex-direction:column;gap:12px"><div class="saving" aria-live="polite">${saving}</div>
+  return html`<div style="display:flex;flex-direction:column;gap:12px"><div class="saving sr-only" aria-live="polite">${saving}</div>
     <div class="section-block"><div class="form-grid">
       <${Field} label="Grid" required error=${err("grid")}><select disabled=${!editable} value=${c.gridId} onChange=${(e) => { const n = { ...c, gridId: e.target.value }; setC(n); commit(n); }}>
         <option value="">Grid</option>${(grids.data?.items || []).map((g) => html`<option value=${g.id}>${g.name}${g.code ? ` (${g.code})` : ""}</option>`)}</select></${Field}>

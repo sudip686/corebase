@@ -17,7 +17,7 @@ function EventsTab() {
   if (loading && !data) return html`<${Loading} />`;
   if (error) return html`<${ErrorBox} error=${error} />`;
   const items = data.items;
-  return html`<div class="toolbar"><${Pager} page=${page} size=${size} total=${data.total} onPage=${setPage} onSize=${(s) => { setSize(s); setPage(1); }} /><span class="spacer"></span>
+  return html`<div class="contents"><div class="toolbar"><${Pager} page=${page} size=${size} total=${data.total} onPage=${setPage} onSize=${(s) => { setSize(s); setPage(1); }} /><span class="spacer"></span>
       <${Search} value=${q} onInput=${setQ} /><button class=${"btn outline" + (flt.from || flt.to ? " on" : "")} onClick=${() => setShowF(!showF)}><${Icon} name="filter" />Filter</button></div>
     ${showF && html`<div class="card filterbar"><label>From <input type="date" value=${flt.from} onInput=${(e) => setFlt({ ...flt, from: e.target.value })} /></label>
       <label>To <input type="date" value=${flt.to} onInput=${(e) => setFlt({ ...flt, to: e.target.value })} /></label>
@@ -29,7 +29,7 @@ function EventsTab() {
         <td>${fmtDateTime(e.date)}</td><td>${fmtDateTime(e.updated)}</td>
         <td><span class="row"><span class="avatar">${initials(e.user)}</span>${e.user}</span></td>
         <td>${e.description}${e.holeId ? html` · <a href=${"#/holes/" + e.holeId}>${e.targetPath}</a>` : e.jobId ? html` · <a href="#/events?tab=jobs">View Jobs</a>` : ""}</td>
-        <td class="menu">${e.holeId && html`<${Menu} items=${[{ label: "Open drill hole", onClick: () => (location.hash = "#/holes/" + e.holeId) }]} />`}</td></tr>`)}</tbody></table>`}</div>`;
+        <td class="menu">${e.holeId && html`<${Menu} items=${[{ label: "Open drill hole", onClick: () => (location.hash = "#/holes/" + e.holeId) }]} />`}</td></tr>`)}</tbody></table>`}</div></div>`;
 }
 
 const JOB_ICON = { succeeded: "check", failed: "alert", expired: "x", running: "rows", queued: "rows" };
@@ -42,7 +42,7 @@ function JobsTab() {
   if (error) return html`<${ErrorBox} error=${error} />`;
   const items = data.items;
   const tip = (j) => j.status === "succeeded" ? "Download available" : j.status === "expired" ? "Expired" : j.status === "failed" ? `The job failed. ${j.summary}` : JOBSTATUS[j.status];
-  return html`<div class="toolbar"><${Pager} page=${page} size=${size} total=${data.total} onPage=${setPage} onSize=${(s) => { setSize(s); setPage(1); }} />
+  return html`<div class="contents"><div class="toolbar"><${Pager} page=${page} size=${size} total=${data.total} onPage=${setPage} onSize=${(s) => { setSize(s); setPage(1); }} />
       <button class="iconbtn" title="Refresh" aria-label="Refresh" onClick=${reload}><${Icon} name="rows" /></button><span class="spacer"></span><${Search} value=${q} onInput=${setQ} /></div>
     <div class="card">${!items.length ? html`<${Empty} title=${qd ? "No Jobs Matched Your Search." : "No Jobs Yet."} text=${qd ? "There are no results for the search." : "Imports and exports appear here."} />` : html`<table class="grid"><thead><tr><th>Job</th><th>Type</th><th>Project</th><th>Progress</th><th>Status</th><th>Created On</th><th class="menu"></th></tr></thead>
       <tbody>${items.map((j) => html`<tr key=${j.id}><td>${j.name}<div class="small muted">${j.summary}</div></td><td>${{ import: "Import", export: "Export", report: "Report" }[j.type] || j.type}</td>
@@ -50,7 +50,7 @@ function JobsTab() {
         <td><span class="progress"><i style=${`width:${j.progress}%`} /></span></td>
         <td><span class=${"status " + j.status} title=${tip(j)}><${Icon} name=${JOB_ICON[j.status] || "rows"} size="14" /> ${JOBSTATUS[j.status]}</span></td><td>${fmtDateTime(j.createdOn)}</td>
         <td class="menu"><${Menu} items=${[{ label: "Download", icon: "download", disabled: !j.outputFileId || j.status !== "succeeded", onClick: () => downloadFile(j.outputFileId) },
-          { label: "Download log", icon: "file", disabled: !j.logFileId, onClick: () => downloadFile(j.logFileId) }]} /></td></tr>`)}</tbody></table>`}</div>`;
+          { label: "Download log", icon: "file", disabled: !j.logFileId, onClick: () => downloadFile(j.logFileId) }]} /></td></tr>`)}</tbody></table>`}</div></div>`;
 }
 
 export function EventsPage({ tab }) {

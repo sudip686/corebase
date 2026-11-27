@@ -309,6 +309,9 @@ def set_state():
     for hid in d.get("holeIds") or []:
         hole, project = require_hole(hid, "edit")
         check_assignment(hole)
+        if hole["state"] != "active" and hole["state"] != state and not g.user["is_admin"]:
+            # [PROP] Q-010: editors can lock/archive; only administrators unlock or unarchive
+            raise ApiError(403, "ADMIN_ONLY", f"Only an administrator can change {hole['hole_number']} from {hole['state']}.")
         if hole["state"] != state:
             g.db.update("holes", hid, {"state": state, "version": hole["version"] + 1,
                                        "updated_by": g.user["id"], "updated_at": now()})

@@ -95,7 +95,7 @@ const P = {
   msg: "M4 4h16v12H8l-4 4z", menu: "M3 6h18M3 12h18M3 18h18", grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01", search: "M11 18a7 7 0 100-14 7 7 0 000 14zM21 21l-5-5",
   plus: "M12 5v14M5 12h14", upload: "M12 16V4M7 9l5-5 5 5M4 20h16", download: "M12 4v12M7 11l5 5 5-5M4 20h16",
-  filter: "M3 5h18l-7 8v6l-4 2v-8z", dots: "M12 5h.01M12 12h.01M12 19h.01", chevd: "M6 9l6 6 6-6", chevl: "M15 6l-6 6 6 6", chevr: "M9 6l6 6-6 6",
+  filter: "M3 5h18l-7 8v6l-4 2v-8z", calendar: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4", dots: "M12 5h.01M12 12h.01M12 19h.01", chevd: "M6 9l6 6 6-6", chevl: "M15 6l-6 6 6 6", chevr: "M9 6l6 6-6 6",
   edit: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4", trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3", lock: "M6 11h12v9H6zM8 11V7a4 4 0 018 0v4",
   eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6z", copy: "M8 8h12v12H8zM4 16V4h12",
   user: "M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0", check: "M5 12l5 5 9-10", x: "M6 6l12 12M18 6L6 18",
@@ -205,4 +205,38 @@ export function useSort(initial) {
   const [s, set] = useState({ key: initial, dir: "asc" });
   const th = (key, label, cls = "") => html`<th class=${cls} onClick=${() => set({ key, dir: s.key === key && s.dir === "asc" ? "desc" : "asc" })}>${label}${s.key === key ? (s.dir === "asc" ? " ▲" : " ▼") : ""}</th>`;
   return [s, th];
+}
+
+// OBS-049: list popup — "Please select from the following options", Search…, Value / Description columns
+export function ListPicker({ value, options, onPick, disabled, label, placeholder }) {
+  const [open, setOpen] = useState(false); const [q, setQ] = useState(""); const ref = useRef();
+  useEffect(() => {
+    if (!open) return;
+    const f = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", f); return () => document.removeEventListener("mousedown", f);
+  }, [open]);
+  const shown = options.filter((o) => !q || (o.value + " " + (o.description || "")).toLowerCase().includes(q.toLowerCase()));
+  const pick = (v) => { setOpen(false); setQ(""); onPick(v); };
+  return html`<span class="menu-wrap listpick" ref=${ref}>
+    <button type="button" class="picker" aria-label=${label} aria-haspopup="listbox" disabled=${disabled} onClick=${() => setOpen(!open)}>
+      <span class=${value ? "" : "muted"}>${value || placeholder || ""}</span><${Icon} name="chevd" size="14" /></button>
+    ${open && html`<div class="menu left picker-pop" role="listbox" aria-label=${label}>
+      <div class="small muted">Please select from the following options</div>
+      <input type="search" autofocus placeholder="Search…" aria-label="Search options" value=${q} onInput=${(e) => setQ(e.target.value)} />
+      <table class="grid small"><thead><tr><th>Value</th><th>Description</th></tr></thead><tbody>
+        ${shown.map((o) => html`<tr key=${o.value} role="option" aria-selected=${o.value === value} class=${o.value === value ? "sel" : ""} onClick=${() => pick(o.value)}><td>${o.value}</td><td>${o.description || ""}</td></tr>`)}
+      </tbody></table>${!shown.length && html`<div class="small muted">No options match.</div>`}
+      ${value && html`<button type="button" class="btn text" onClick=${() => pick("")}>Clear</button>`}</div>`}</span>`;
+}
+
+// OBS-016/048: dates typed as MM/DD/YYYY with a calendar icon; stored ISO (the server parses either)
+export const isoToMdy = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || "") ? `${v.slice(5, 7)}/${v.slice(8, 10)}/${v.slice(0, 4)}` : v || "");
+export function DateInput({ value, onCommit, disabled, label }) {
+  const [t, setT] = useState(isoToMdy(value)); const cal = useRef();
+  useEffect(() => setT(isoToMdy(value)), [value]);
+  const commit = (v) => { if (v !== isoToMdy(value)) onCommit(v); };
+  return html`<span class="dateinput"><input type="text" placeholder="MM/DD/YYYY" aria-label=${label} disabled=${disabled} value=${t}
+      onInput=${(e) => setT(e.target.value)} onBlur=${(e) => commit(e.target.value)} onKeyDown=${(e) => e.key === "Enter" && e.target.blur()} />
+    <button type="button" class="iconbtn" aria-label=${"Pick " + label} disabled=${disabled} onClick=${() => { try { cal.current.showPicker(); } catch { cal.current.click(); } }}><${Icon} name="calendar" size="14" /></button>
+    <input type="date" tabindex="-1" aria-hidden="true" class="sr-only" ref=${cal} value=${/^\d{4}-/.test(value || "") ? value : ""} onChange=${(e) => e.target.value && onCommit(e.target.value)} /></span>`;
 }

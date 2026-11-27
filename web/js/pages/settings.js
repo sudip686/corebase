@@ -2,7 +2,7 @@
 import { AiSettings } from "./ai.js";
 import { SamplingSettings } from "./sampling.js";
 import { ValidationsList, ValidationEditor } from "./validations.js";
-import { html, useState, useEffect, useRef, session, api, useLoad, Loading, ErrorBox, Icon, PageHead, Empty, Menu, Modal, Field, Search, Section, Panel,
+import { html, useState, useEffect, useRef, session, api, useLoad, Loading, ErrorBox, Icon, PageHead, Empty, Menu, Modal, Field, Search, Section, Panel, Pager,
   TypedDelete, fmtDate, fmtDateTime, download, navigate, toast, toastError, useSort, sortBy } from "../lib.js";
 
 const KINDS = {
@@ -22,16 +22,18 @@ const TYPES = [["text", "Text"], ["numeric", "Numeric"], ["checkbox", "Checkbox"
 const RULES = { interval: "Interval", depth: "Depth", data: "Data" };
 
 function Cards() {
+  const ai = useLoad(() => api.get("/ai/status").catch(() => ({ online: false })), []);
   const card = (title, desc, links, disabled) => html`<div class=${"card" + (disabled ? " disabled" : "")}><div class="card-title">${title}</div>
     <div class="card-body"><div class="muted small">${desc}</div><div class="links small">${links.map(([l, h]) => (h ? html`<a href=${"#" + h}>${l}</a>` : html`<a class="muted" title="Planned" onClick=${() => toast(`${l} is planned for a later milestone.`)}>${l}</a>`))}</div></div></div>`;
   return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Site Settings" }]} title="Site Settings" />
     <div class="cards6">
-      ${card("Logging", "Configure lists, tables, fields and headers used to log drill holes.", [["Lists", "/configuration/lists"], ["Tables", "/configuration/tables"], ["Fields", "/configuration/fields"], ["Headers", "/configuration/headers"]])}
-      ${card("Sampling", "Configure sample lists, dispatch fields and analysis workflows.", [["Sample Lists", "/configuration/sampling?tab=analytes"], ["Lab Services", "/configuration/sampling?tab=services"], ["Reference Material", "/configuration/sampling?tab=crms"], ["Dispatch Headers", "/configuration/headers"], ["Analysis Workflows", "/configuration/sampling?tab=workflows"]])}
-      ${card("Validations and Workflows", "Formula rules that check header fields and table rows.", [["Validations", "/configuration/validations"]])}
-      ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups", "/configuration/groups"], ["Projects", "/configuration/projects"], ["Grids", "/configuration/grids"]])}
-      ${card("Integrations", "Connect CoreBase to other systems.", [["AI Assistant", "/configuration/ai"], ["API (planned)"]])}
-      ${card("Account", "Manage users and categories.", [["Users", "/configuration/users"], ["Categories", "/configuration/categories"], ["Feedback", "/configuration/feedback"], ["Tech Previews"]])}
+      ${card("Logging", "Configure your site lists, tables, fields, and headers.", [["Lists", "/configuration/lists"], ["Tables", "/configuration/tables"], ["Fields", "/configuration/fields"], ["Headers", "/configuration/headers"]])}
+      ${card("Sampling", "Configure your site sampling workflows.", [["Sample Lists", "/configuration/sampling?tab=analytes"], ["Dispatch Fields", "/configuration/fields"], ["Dispatch Headers", "/configuration/headers"], ["Analysis Workflows", "/configuration/sampling?tab=workflows"]])}
+      ${card("Validations and Workflows", "Configure your site validations and workflows.", [["Validations", "/configuration/validations"]])}
+      ${card("Activities and Projects", "Configure your site activities and projects.", [["Activities", "/configuration/activities"], ["Activity Groups", "/configuration/groups"], ["Projects", "/configuration/projects"], ["Grids", "/configuration/grids"]])}
+      <div class="card"><div class="card-title">Integrations</div><div class="card-body"><div class="muted small">Configure your site integrations.</div>
+        <div class="links small"><a href="#/configuration/ai">AI Assistant</a> <span class=${"badge " + (ai.data?.online ? "ok" : "bad")}>${ai.data?.online ? "CONNECTED" : "DISCONNECTED"}</span></div></div></div>
+      ${card("Account", "Configure your site users and categories.", [["Users", "/configuration/users"], ["Categories", "/configuration/categories"], ["Feedback", "/configuration/feedback"], ["Tech Previews"]])}
     </div></div>`;
 }
 
@@ -40,37 +42,47 @@ function Collection({ kind }) {
   const [q, setQ] = useState(""); const [focus, setFocus] = useState(null); const [del, setDel] = useState(null); const [newUser, setNewUser] = useState(false); const [newGrid, setNewGrid] = useState(false); const [newGroup, setNewGroup] = useState(false); const [membersOf, setMembersOf] = useState(null); const [renameCat, setRenameCat] = useState(null);
   const [sort, th] = useSort("name");
   const tabs = GROUP_TABS[k.group].map((t) => ({ label: KINDS[t].label, href: `/configuration/${t}`, active: t === kind }));
-  const items = (data?.items || []).filter((x) => !q || (x.name + " " + (x.description || "") + " " + (x.email || "")).toLowerCase().includes(q.toLowerCase()));
+  const [cat, setCat] = useState(""); const [page, setPage] = useState(1); const [size, setSize] = useState(20); const [checked, setChecked] = useState([]);
+  const items = (data?.items || []).filter((x) => (!q || (x.name + " " + (x.description || "") + " " + (x.email || "")).toLowerCase().includes(q.toLowerCase())) && (!cat || x.category === cat));
+  const cats = [...new Set((data?.items || []).map((x) => x.category).filter(Boolean))].sort();
+  // OBS-029: Show/pager over the sorted collection
+  const pageItems = sortBy(items, sort.key, sort.dir).slice((page - 1) * size, page * size);
   const open = (x) => navigate(`/configuration/${kind}/${x.id}`);
   const remove = (x) => api.del(kind === "categories" ? `/config/categories/${encodeURIComponent(x.name)}` : kind === "groups" ? `/config/groups/${x.id}` : kind === "grids" ? `/config/grids/${x.id}` : kind === "projects" ? `/projects/${x.id}?confirm=${encodeURIComponent(x.name)}` : `${k.api}/${x.id}`).then(() => { toast(`Deleted ${x.name}`); reload(); });
   const f = items.find((x) => x.id === focus);
   const clone = (x) => api.post(kind === "projects" ? `/projects/${x.id}/clone` : `/config/${kind}/${x.id}/clone`).then((r) => { toast(`Cloned to ${r.name}`); reload(); }, toastError);
   return html`<div class="page"><div class="page-body">
     <${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: k.group }]} title=${k.group} tabs=${tabs} />
-    <div class="toolbar"><span class="muted small">${items.length} ${k.label}</span><span class="spacer"></span><${Search} value=${q} onInput=${setQ} />
-      ${kind !== "fields" && html`<button class="btn primary" onClick=${() => (kind === "users" ? setNewUser(true) : kind === "grids" ? setNewGrid(true) : kind === "groups" ? setNewGroup(true) : kind === "categories" ? setRenameCat({ name: "", isNew: true }) : navigate(`/configuration/${kind}/new`))}><${Icon} name="plus" />New</button>`}</div>
+    <div class="toolbar"><${Pager} page=${page} size=${size} total=${items.length} onPage=${setPage} onSize=${(x) => { setSize(x); setPage(1); }} />
+      <span class="spacer"></span><${Search} value=${q} onInput=${(v) => { setQ(v); setPage(1); }} />
+      ${cats.length > 0 && html`<${Menu} left items=${[{ label: (cat ? "" : "✓ ") + "All categories", onClick: () => { setCat(""); setPage(1); } }, "-", ...cats.map((c) => ({ label: (cat === c ? "✓ " : "") + c, onClick: () => { setCat(c); setPage(1); } }))]}
+        trigger=${(t) => html`<button class=${"btn outline" + (cat ? " on" : "")} onClick=${(e) => { e.stopPropagation(); t(); }}><${Icon} name="filter" />Filter${cat ? `: ${cat}` : ""}<${Icon} name="chevd" size="14" /></button>`} />`}
+      ${kind !== "fields" && html`<button class="btn primary" onClick=${() => (kind === "users" ? setNewUser(true) : kind === "grids" ? setNewGrid(true) : kind === "groups" ? setNewGroup(true) : kind === "categories" ? setRenameCat({ name: "", isNew: true }) : navigate(`/configuration/${kind}/new`))}><${Icon} name="plus" />New</button>
+        ${["lists", "tables", "headers", "activities"].includes(kind) && html`<${Menu} items=${[{ label: "New Category", icon: "plus", onClick: () => setRenameCat({ name: "", isNew: true }) }]}
+          trigger=${(t) => html`<button class="btn primary split" aria-label="More New options" onClick=${(e) => { e.stopPropagation(); t(); }}><${Icon} name="chevd" size="14" /></button>`} />`}`}</div>
     <div class="card">${loading && !data ? html`<${Loading} />` : error ? html`<${ErrorBox} error=${error} />` : !items.length ? html`<${Empty} title=${`No ${k.label} Matched Your Search.`} />` :
       kind === "categories" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("used", "Used by")}<th class="menu"></th></tr></thead>
-        <tbody>${sortBy(items, sort.key, sort.dir).map((c) => html`<tr><td>${c.name}</td><td>${c.used} item(s)</td>
+        <tbody>${pageItems.map((c) => html`<tr><td>${c.name}</td><td>${c.used} item(s)</td>
           <td class="menu"><${Menu} items=${[{ label: "Rename", icon: "edit", onClick: () => setRenameCat(c) }, { label: "Delete", icon: "trash", disabled: c.used > 0, onClick: () => setDel(c) }]} /></td></tr>`)}</tbody></table>`
       : kind === "groups" ? html`<table class="grid"><thead><tr>${th("name", "Name")}<th>Users</th><th>Tables</th><th class="menu"></th></tr></thead>
-        <tbody>${sortBy(items, sort.key, sort.dir).map((gr) => html`<tr><td>${gr.name}</td><td>${gr.members.map((m) => m.name).join(", ") || html`<span class="muted">—</span>`}</td>
+        <tbody>${pageItems.map((gr) => html`<tr><td>${gr.name}</td><td>${gr.members.map((m) => m.name).join(", ") || html`<span class="muted">—</span>`}</td>
           <td class="small">${gr.tables.map((t) => `${t.name} (${t.access.toUpperCase()})`).join(", ") || html`<span class="muted">—</span>`}</td>
           <td class="menu"><${Menu} items=${[{ label: "Users", icon: "user", onClick: () => setMembersOf(gr) }, { label: "Delete", icon: "trash", onClick: () => setDel(gr) }]} /></td></tr>`)}</tbody></table>`
       : kind === "grids" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("code", "Code")}<th>Type</th><th>Definition</th><th class="menu"></th></tr></thead>
-        <tbody>${sortBy(items, sort.key, sort.dir).map((g) => html`<tr><td>${g.name}</td><td>${g.code}</td><td>${g.geographic ? "Geographic (lat/long)" : "Projected"}</td>
+        <tbody>${pageItems.map((g) => html`<tr><td>${g.name}</td><td>${g.code}</td><td>${g.geographic ? "Geographic (lat/long)" : "Projected"}</td>
           <td class="small muted">${g.proj4}</td><td class="menu"><${Menu} items=${[{ label: "Delete", icon: "trash", onClick: () => setDel(g) }]} /></td></tr>`)}</tbody></table>`
       : kind === "fields" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("type", "Type")}<th>Required</th><th>List</th><th>Bounds</th><th>Used In</th></tr></thead>
-        <tbody>${sortBy(items, sort.key, sort.dir).map((f) => html`<tr><td>${f.name}</td><td>${TYPES.find(([t]) => t === f.type)?.[1] || f.type}</td><td>${f.required ? "Yes" : ""}</td><td>${f.list}</td>
+        <tbody>${pageItems.map((f) => html`<tr><td>${f.name}</td><td>${TYPES.find(([t]) => t === f.type)?.[1] || f.type}</td><td>${f.required ? "Yes" : ""}</td><td>${f.list}</td>
           <td class="muted">${f.min != null || f.max != null ? `${f.min ?? "…"} – ${f.max ?? "…"}` : ""}</td>
           <td><a href=${`#/configuration/${f.usedIn.type === "header" ? "headers" : "tables"}/${f.usedIn.id}`}>${f.usedIn.type === "header" ? "Header" : "Table"}: ${f.usedIn.name}</a></td></tr>`)}</tbody></table>`
       : kind === "users" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("email", "Email")}<th>Type</th><th>Status</th>${th("createdOn", "Created On")}<th class="menu"></th></tr></thead>
-        <tbody>${sortBy(items, sort.key, sort.dir).map((u) => html`<tr class=${focus === u.id ? "sel" : ""} onClick=${() => setFocus(u.id)}><td><a onClick=${() => open(u)}>${u.name}</a> ${u.isAdmin && html`<span class="badge admin">ADMIN</span>`}</td>
+        <tbody>${pageItems.map((u) => html`<tr class=${focus === u.id ? "sel" : ""} onClick=${() => setFocus(u.id)}><td><a onClick=${() => open(u)}>${u.name}</a> ${u.isAdmin && html`<span class="badge admin">ADMIN</span>`}</td>
           <td>${u.email}</td><td>${{ user: "User", reviewer: "Reviewer", cross_shifter: "Cross-shifter" }[u.userType]}</td><td>${u.active ? "Active" : html`<span class="badge">INACTIVE</span>`}</td><td>${fmtDate(u.createdOn)}</td>
           <td class="menu"><${Menu} items=${[{ label: "Edit", icon: "edit", onClick: () => open(u) }]} /></td></tr>`)}</tbody></table>`
-      : html`<table class="grid"><thead><tr>${th("name", "Name")}${th("description", "Description")}${kind !== "projects" ? th("category", "Category") : th("location", "Location")}
+      : html`<table class="grid"><thead><tr><th class="chk"><input type="checkbox" aria-label="Select all" checked=${pageItems.length > 0 && pageItems.every((x) => checked.includes(x.id))} onChange=${(e) => setChecked(e.target.checked ? pageItems.map((x) => x.id) : [])} /></th>${th("name", "Name")}${th("description", "Description")}${kind !== "projects" ? th("category", "Category") : th("location", "Location")}
           ${kind === "tables" ? th("rule_type", "Type") : ""}${th(kind === "projects" ? "createdOn" : "created_at", "Created On")}${th(kind === "projects" ? "lastUpdated" : "updated_at", "Modified On")}<th class="menu"></th></tr></thead>
-        <tbody>${sortBy(items, sort.key, sort.dir).map((x) => html`<tr class=${focus === x.id ? "sel" : ""} onClick=${() => setFocus(x.id)}>
+        <tbody>${pageItems.map((x) => html`<tr key=${x.id} class=${focus === x.id ? "sel" : ""} onClick=${() => setFocus(x.id)}>
+          <td class="chk" onClick=${(e) => e.stopPropagation()}><input type="checkbox" aria-label=${"Select " + x.name} checked=${checked.includes(x.id)} onChange=${(e) => setChecked(e.target.checked ? [...checked, x.id] : checked.filter((i) => i !== x.id))} /></td>
           <td><a onClick=${() => open(x)}>${x.name}</a> ${x.special_type && x.special_type !== "none" && html`<span class="badge special">${x.special_type.toUpperCase()}</span>`}</td>
           <td>${x.description}</td><td>${kind === "projects" ? x.location : x.category}</td>${kind === "tables" && html`<td>${RULES[x.rule_type]}</td>`}
           <td>${fmtDate(x.created_at || x.createdOn)}</td><td>${fmtDate(x.updated_at || x.lastUpdated || x.modifiedOn)}</td>

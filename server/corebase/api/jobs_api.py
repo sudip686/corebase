@@ -29,8 +29,8 @@ def _existing(key: str | None):
     return g.db.one("SELECT * FROM jobs WHERE idempotency_key = ?", [f"{g.user['id']}:{key}"])
 
 
-def _new_job(kind: str, project: dict, params: dict, key: str | None) -> dict:
-    j = {"id": new_id(), "type": kind, "name": job_name(project["name"], kind), "project_id": project["id"],
+def _new_job(kind: str, project: dict, params: dict, key: str | None, activity_name: str | None = None) -> dict:
+    j = {"id": new_id(), "type": kind, "name": job_name(project["name"], kind, activity_name), "project_id": project["id"],
          "status": "queued", "progress": 0, "params": dumps(params),
          "idempotency_key": f"{g.user['id']}:{key}" if key else None, "created_by": g.user["id"],
          "created_at": now()}
@@ -62,7 +62,8 @@ def create_import(pid: str):
     if existing not in ("update", "create_only"):
         raise ApiError(422, "INVALID", "Unknown option for existing holes.")
     j = _new_job("import", project, {"activityId": activity_id, "fileIds": ids, "mapping": mapping,
-                                     "existing": existing}, key)
+                                     "existing": existing}, key,
+                 (g.db.one("SELECT name FROM activities WHERE id = ?", [activity_id]) or {}).get("name"))
     return jsonify(job_dict(j)), 202
 
 
