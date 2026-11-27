@@ -59,6 +59,8 @@ def base_url(url: str) -> str:
 
 
 # ---------------------------------------------------------------- LLM client
+OFFLINE_MSG = ("The AI model is not running. Its Kaggle session may have ended: run the notebook again "
+               "(setup cell, then the CoreBase link cell).")
 def _post(url: str, key: str, body: dict, timeout: int = LLM_TIMEOUT) -> dict:
     headers = {"Content-Type": "application/json", "User-Agent": "CoreBase-AI/1"}
     if key:
@@ -68,11 +70,15 @@ def _post(url: str, key: str, body: dict, timeout: int = LLM_TIMEOUT) -> dict:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
+        if e.code in (502, 503, 504, 521, 522, 523, 524, 530):
+            raise ApiError(503, "AI_OFFLINE", OFFLINE_MSG) from None
+        if e.code in (401, 403):
+            raise ApiError(502, "AI_ERROR", "The AI model refused the API key. An administrator can update it in "
+                                            "Site Settings → AI Assistant.") from None
         detail = e.read()[:300].decode(errors="replace")
         raise ApiError(502, "AI_ERROR", f"The AI model returned HTTP {e.code}: {detail}") from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise ApiError(503, "AI_OFFLINE", f"The AI model is not reachable ({getattr(e, 'reason', e)}). "
-                                          "Start the model notebook and try again.") from None
+        raise ApiError(503, "AI_OFFLINE", OFFLINE_MSG) from None
 
 
 def ping(cfg: dict) -> dict:
@@ -88,7 +94,11 @@ def ping(cfg: dict) -> dict:
         models = [m.get("id") for m in data.get("data", [])]
         return {"online": True, "models": models}
     except urllib.error.HTTPError as e:
-        return {"online": False, "error": f"HTTP {e.code}" + (" (check the API key)" if e.code in (401, 403) else "")}
+        if e.code in (401, 403):
+            return {"online": False, "error": "API key missing or wrong"}
+        if e.code in (502, 503, 504, 521, 522, 523, 524, 530):
+            return {"online": False, "error": "model session not running"}
+        return {"online": False, "error": f"HTTP {e.code}"}
     except Exception as e:  # noqa: BLE001
         return {"online": False, "error": str(getattr(e, "reason", e))[:200]}
 

@@ -75,7 +75,8 @@ export function AskPanel({ onClose, user }) {
       <button class="iconbtn" aria-label="Close" onClick=${onClose}><${Icon} name="x" /></button></div>
     <div class="ai-body">
       ${offline && html`<div class="ai-note">${!st.enabled ? html`The AI assistant isn't connected yet.${user.isAdmin ? html` Set it up in <a href="#/configuration/ai" onClick=${onClose}>Site Settings → AI Assistant</a>.` : " Ask an administrator."}`
-        : html`The AI model is offline (${st.error || "not reachable"}). It runs in a Kaggle notebook — start the notebook, then try again.`}</div>`}
+        : st.error === "API key missing or wrong" ? html`The AI model is running but CoreBase doesn't have its API key.${user.isAdmin ? html` Paste it in <a href="#/configuration/ai" onClick=${onClose}>Site Settings → AI Assistant</a>.` : " Ask an administrator."}`
+        : html`The AI model is offline (${st.error || "not reachable"}). It runs in a Kaggle notebook: run the setup cell and the CoreBase link cell, then try again.`}</div>`}
       ${!msgs.length && html`<div class="ai-hello"><p class="muted small">Ask about your projects, drill holes, lithology, samples, assays and QAQC. Answers come from your data, read-only.</p>
         ${SUGGESTIONS.map((s) => html`<button class="ai-sugg" onClick=${() => send(s)} disabled=${busy}>${s}</button>`)}</div>`}
       ${msgs.map((m) => m.role === "user" ? html`<div class="ai-msg user">${m.content}</div>` : html`<div class=${"ai-msg bot" + (m.error ? " err" : "")}>
