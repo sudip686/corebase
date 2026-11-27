@@ -25,4 +25,10 @@ jobs:
         with: { node-version: "22" }
       - run: node tools/check-web.mjs web/js/*.js web/js/pages/*.js && node tools/check-imports.mjs web/js/*.js web/js/pages/*.js
       - run: make smoke
+      - name: Regression — 50 drill holes (SQLite)
+        run: python tools/regression/run.py
+      - name: Regression — 50 drill holes (PostgreSQL)
+        run: |
+          PGPASSWORD=postgres psql -h localhost -U postgres -c "CREATE DATABASE cbreg"
+          python tools/regression/run.py --pg postgresql://postgres:postgres@localhost:5432/cbreg
       - run: docker build -t corebase .

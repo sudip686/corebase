@@ -1,0 +1,102 @@
+{
+  "auStatus": {
+    "BLK": {
+      "failed": 1,
+      "passed": 49
+    },
+    "STD": {
+      "failed": 12,
+      "passed": 38
+    }
+  },
+  "certificateRows": 701,
+  "holeNumbers": [
+    "RG-001",
+    "RG-002",
+    "RG-003",
+    "RG-004",
+    "RG-005",
+    "RG-006",
+    "RG-007",
+    "RG-008",
+    "RG-009",
+    "RG-010",
+    "RG-011",
+    "RG-012",
+    "RG-013",
+    "RG-014",
+    "RG-015",
+    "RG-016",
+    "RG-017",
+    "RG-018",
+    "RG-019",
+    "RG-020",
+    "RG-021",
+    "RG-022",
+    "RG-023",
+    "RG-024",
+    "RG-025",
+    "RG-026",
+    "RG-027",
+    "RG-028",
+    "RG-029",
+    "RG-030",
+    "RG-031",
+    "RG-032",
+    "RG-033",
+    "RG-034",
+    "RG-035",
+    "RG-036",
+    "RG-037",
+    "RG-038",
+    "RG-039",
+    "RG-040",
+    "RG-041",
+    "RG-042",
+    "RG-043",
+    "RG-044",
+    "RG-045",
+    "RG-046",
+    "RG-047",
+    "RG-048",
+    "RG-049",
+    "RG-050"
+  ],
+  "holes": 50,
+  "lithoMetres": {
+    "BAS": "1780.5",
+    "BIF": "1746",
+    "CHT": "2027",
+    "GRN": "1853",
+    "SST": "2040.5"
+  },
+  "lithoOver20": 175,
+  "prospects": {
+    "Kisima North": 13,
+    "Mbuga Ridge": 13,
+    "Simba East": 12,
+    "Tembo Hill": 12
+  },
+  "rows": {
+    "litho": 727,
+    "samples": 701,
+    "survey": 347
+  },
+  "sample": {
+    "actual": "82",
+    "azimuth": "245",
+    "dip": "-75",
+    "easting": "411465.8",
+    "hole": "RG-007",
+    "holeType": "DD",
+    "northing": "9643704.9",
+    "prospect": "Simba East",
+    "startDate": "2026-02-20"
+  },
+  "samplesByType": {
+    "BLK": 50,
+    "FDUP": 50,
+    "ORIG": 551,
+    "STD": 50
+  }
+}

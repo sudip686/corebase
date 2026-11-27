@@ -80,7 +80,39 @@ make test     # backend tests (pytest, SQLite)
 make test-pg  # the same tests on PostgreSQL (set TEST_DATABASE_URL)
 make check    # frontend: JS syntax, htm template tag balance, imports
 make smoke    # headless render of every screen and main dialogs against a temporary server
+make regression   # 50-hole regression run through the HTTP API (see below)
+make predeploy    # all of the above — run this before every deploy
 ```
+
+### Pre-deploy regression (`tools/regression/`)
+
+`make predeploy` must pass before you click **Manual Deploy** on Render.
+
+The regression run starts its own server on a fresh database (never production) and loads
+**50 drill holes** — collars, coordinates, 727 lithology intervals, 701 samples with standards,
+blanks and duplicates, 347 survey stations and a lab certificate — through the real API. It then checks:
+
+| Area | What is checked |
+|---|---|
+| Import | preview auto-mapping of 5 files; one job imports all 50 holes; per-hole row counts; header + coordinate values |
+| Register | search, header filter, paging; status New → In Progress for all holes |
+| Rules | invalid import fails with a full problem log; validation rule flags exactly the 175 intervals > 20 m |
+| Reports | grouped report (metres per lithology) equals the source totals; CSV run |
+| Export | ZIP export equals the source CSVs row for row; re-import + re-export is identical |
+| Sampling | dispatch of all 701 samples, submittal, certificate, QAQC (12 failed standards, 1 failed blank), release, QAQC chart |
+| Holes | locked holes can't be edited or deleted; duplicate hole number → 409; clone; typed delete |
+| Security | anonymous and tampered tokens rejected; `nosniff` header |
+
+```bash
+python tools/regression/run.py                    # SQLite, ~10 s
+python tools/regression/run.py --pg postgresql://user:pass@host/emptydb
+python tools/regression/run.py --only dispatch    # one area
+python tools/regression/run.py --keep             # leave the loaded server running to look around
+```
+
+The data in `tools/regression/data/` is synthetic and deterministic (`generate.py`, fixed seed);
+`expected.json` holds the totals the checks compare against. CI runs the regression on SQLite and
+PostgreSQL on every push. When you add a feature, add a `@check` to `run.py`.
 
 - API: Flask blueprints in `server/corebase/api/`; business rules in `server/corebase/domain/validation.py` (pure, unit-tested).
 - Web: no build step — edit `web/js/**` and reload. Preact + htm and AG Grid Community load from jsDelivr.
