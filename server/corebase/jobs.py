@@ -53,6 +53,8 @@ def start_runner(app) -> None:
         s = Session(db)
         try:
             s.execute("UPDATE jobs SET status = 'queued' WHERE status = 'running' AND attempts < ?", [MAX_ATTEMPTS])
+            s.execute("UPDATE jobs SET status = 'failed', error_summary = 'Stopped after repeated restarts.' "
+                      "WHERE status = 'running' AND attempts >= ?", [MAX_ATTEMPTS])
             s.commit()
         finally:
             s.close()
@@ -161,11 +163,18 @@ def read_csv(data: bytes) -> list[list[str]]:
     return [r for r in csv.reader(io.StringIO(text), delimiter=delim)]
 
 
+def safe_cell(v):
+    """Neutralise spreadsheet formulas in text (CSV/XLSX injection): '=cmd' → \'=cmd. Numbers untouched."""
+    if isinstance(v, str) and v and (v[0] in "=@\t\r" or (v[0] in "+-" and not re.fullmatch(r"[+-]?\d+(\.\d+)?([eE][+-]?\d+)?", v))):
+        return "'" + v
+    return v
+
+
 def write_csv(rows: list[list], quoting: str = "minimal") -> bytes:
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n",
                    quoting=csv.QUOTE_ALL if quoting == "all" else csv.QUOTE_MINIMAL)
-    w.writerows(rows)
+    w.writerows([[safe_cell(v) for v in r] for r in rows])
     return buf.getvalue().encode("utf-8-sig")
 
 
@@ -231,7 +240,9 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
     p = loads(job["params"], {})
     user = db.one("SELECT * FROM users WHERE id = ?", [job["created_by"]])
     project = db.one("SELECT * FROM projects WHERE id = ?", [job["project_id"]])
-    bundle = activity_bundle(db, p["activityId"])
+    from .services import visible_bundle
+    bundle = visible_bundle(db, p["activityId"], user)
+    bundle["tables"] = [t for t in bundle["tables"] if t.get("access") == "rw"]  # read-only tables can't be imported into
     activity = db.one("SELECT * FROM activities WHERE id = ?", [p["activityId"]])
     header_fields = bundle["header"]["fields"]
     tables = bundle["tables"]
@@ -256,6 +267,10 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
             problem(name, 1, "", "", "", "EMPTY", "File is empty")
             continue
         head = [h.strip() for h in rows[0]]
+        dups = sorted({h for h in head if h and [x.lower() for x in head].count(h.lower()) > 1})
+        if dups:
+            problem(name, 1, "", ", ".join(dups), "", "DUPLICATE_COLUMN", f"Column {dups[0]} appears more than once")
+            continue
         plan = plan_file(head, mapping.get(name, {}), header_fields, tables)
         if plan["error"]:
             problem(name, 1, "", "", "", plan["error"][0], plan["error"][1])
@@ -349,6 +364,10 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
                 raise JobError(f"Hole {number} already exists. Nothing was imported.",
                                write_csv([log_head, ["", "", number, "", "", "EXISTS", "block",
                                                      f"Hole {number} already exists"]]).decode("utf-8-sig"))
+            if h.get("assigned_to") and h["assigned_to"] != user["id"] and not user["is_admin"]:
+                raise JobError(f"Hole {number} is assigned to someone else. Nothing was imported.",
+                               write_csv([log_head, ["", "", number, "", "", "ASSIGNED", "block",
+                                                     f"Hole {number} is assigned to another user"]]).decode("utf-8-sig"))
             if h["state"] != "active":
                 raise JobError(f"Hole {number} is {h['state']} and cannot be changed by import.",
                                write_csv([log_head, ["", "", number, "", "", "LOCKED", "block",
@@ -496,10 +515,13 @@ def run_report_job(db: Session, job: dict, cfg: dict) -> None:
             out = []
             for v in line:
                 try:
-                    out.append(float(v) if isinstance(v, str) and v.strip() and v.replace(".", "", 1).lstrip("-").isdigit() else v)
+                    out.append(float(v) if isinstance(v, str) and v.strip() and v.replace(".", "", 1).lstrip("-").isdigit() else safe_cell(v))
                 except ValueError:
                     out.append(v)
             ws.append(out)
+            for cell in ws[ws.max_row]:
+                if isinstance(cell.value, str) and cell.value.startswith("="):
+                    cell.data_type = "s"
         buf = io.BytesIO()
         wb.save(buf)
         data, ext, mime = buf.getvalue(), "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

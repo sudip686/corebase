@@ -109,6 +109,8 @@ def get_coords(hid: str):
 def put_coords(hid: str):
     """Autosave of the Coordinates sheet. Values with issues are saved and flagged (like the header)."""
     hole, _ = require_hole(hid, "edit")
+    from .holes import check_assignment
+    check_assignment(hole)
     if hole["state"] != "active":
         raise ApiError(423, "LOCKED", f"This hole is {hole['state']} and cannot be edited.")
     d = request.get_json(silent=True) or {}
@@ -147,7 +149,13 @@ def trace(hid: str):
                 stations.append(Station(float(r["depth_from"]), float(vals[dip_c["id"]]), float(vals[az_c["id"]])))
             except (TypeError, ValueError, KeyError):
                 continue
-    collar = (float(co["x"]), float(co["y"]), float(co["z"] or 0)) if co and co["x"] and co["y"] and not co["grid"]["geographic"] else (0.0, 0.0, 0.0)
+    projected = bool(co and co.get("grid") and not co["grid"]["geographic"])
+    collar = (0.0, 0.0, 0.0)
+    if projected:
+        try:
+            collar = (float(co["x"]), float(co["y"]), float(co["z"] or 0))
+        except (TypeError, ValueError):
+            projected = False
     pts = desurvey(collar, stations, max_depth or None, bool(b["activity"]["negative_dip_down"]))
-    return jsonify(projected=bool(co and not co["grid"]["geographic"]), stations=len(stations),
+    return jsonify(projected=projected, stations=len(stations),
                    points=[{"depth": round(d, 3), "x": round(x, 3), "y": round(y, 3), "z": round(z, 3)} for d, x, y, z in pts])

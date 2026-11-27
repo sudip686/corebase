@@ -212,7 +212,11 @@ def save_header(hid: str):
     hole, _ = require_hole(hid, "edit")
     _editable(hole)
     d = request.get_json(silent=True) or {}
-    if "version" in d and int(d["version"]) != hole["version"]:
+    try:
+        stale = "version" in d and int(d["version"]) != hole["version"]
+    except (TypeError, ValueError):
+        raise ApiError(422, "INVALID", "version must be a number.") from None
+    if stale:
         raise ApiError(409, "VERSION_CONFLICT", "Someone else changed this hole. Reload to see the latest.",
                        extra={"current": serialize_hole(g.db, hole)})
     a = g.db.one("SELECT header_id FROM activities WHERE id = ?", [hole["activity_id"]])
@@ -272,6 +276,7 @@ def set_state():
     out = []
     for hid in d.get("holeIds") or []:
         hole, project = require_hole(hid, "edit")
+        check_assignment(hole)
         if hole["state"] != state:
             g.db.update("holes", hid, {"state": state, "version": hole["version"] + 1,
                                        "updated_by": g.user["id"], "updated_at": now()})
@@ -304,6 +309,7 @@ def rename(hid: str):
 @login_required
 def delete(hid: str):
     hole, project = require_hole(hid, "edit")
+    check_assignment(hole)
     if hole["state"] == "locked":
         raise ApiError(423, "LOCKED", "Locked holes cannot be deleted.")
     if request.args.get("confirm") != hole["hole_number"]:
@@ -323,6 +329,10 @@ def delete(hid: str):
 def upload(hid: str, field_id: str):
     hole, _ = require_hole(hid, "edit")
     _editable(hole)
+    a = g.db.one("SELECT header_id FROM activities WHERE id = ?", [hole["activity_id"]])
+    hdr = header_def(g.db, a["header_id"] if a else None) or {"fields": []}
+    if not any(fd["id"] == field_id and fd["type"] == "file" for fd in hdr["fields"]):
+        raise ApiError(422, "INVALID", "This field does not accept files.")
     f = request.files.get("file")
     if not f:
         raise ApiError(422, "INVALID", "Choose a file.")
@@ -365,7 +375,10 @@ def download(fid: str):
         require_hole(f["hole_id"])
     else:
         job = g.db.one("SELECT * FROM jobs WHERE output_file_id = ? OR log_file_id = ?", [fid, fid])
-        if not job or (job["created_by"] != g.user["id"] and not g.user["is_admin"]):
+        cert = g.db.one("SELECT d.project_id FROM certificates c JOIN dispatches d ON d.id = c.dispatch_id WHERE c.file_id = ?", [fid])
+        if cert:
+            require_project(cert["project_id"])
+        elif not job or (job["created_by"] != g.user["id"] and not g.user["is_admin"]):
             raise ApiError(404, "NOT_FOUND", "Not found.")
     if f["expired"]:
         raise ApiError(410, "EXPIRED", "This file has expired.")

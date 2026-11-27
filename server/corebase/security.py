@@ -32,15 +32,18 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 # ---------------------------------------------------------------- tokens
-def make_token(user_id: str) -> str:
+def make_token(user_id: str, token_version: int = 0) -> str:
     cfg = current_app.config
-    payload = {"sub": user_id, "iat": int(time.time()), "exp": int(time.time()) + cfg["TOKEN_TTL_SECONDS"]}
+    payload = {"sub": user_id, "tv": int(token_version or 0), "iat": int(time.time()), "exp": int(time.time()) + cfg["TOKEN_TTL_SECONDS"]}
     return jwt.encode(payload, cfg["SECRET_KEY"], algorithm="HS256")
 
 
 def _user_from_token() -> dict | None:
     auth = request.headers.get("Authorization", "")
-    token = auth[7:] if auth.startswith("Bearer ") else request.args.get("access_token")
+    token = auth[7:] if auth.startswith("Bearer ") else None
+    # ?access_token= only for plain GET downloads opened by the browser (file, CSV export links)
+    if token is None and request.method == "GET" and (request.path.startswith("/api/files/") or request.path.endswith((".csv", "/export"))):
+        token = request.args.get("access_token")
     if not token:
         return None
     if token.startswith("cbt_"):  # personal API token
@@ -55,7 +58,11 @@ def _user_from_token() -> dict | None:
         payload = jwt.decode(token, current_app.config["SECRET_KEY"], algorithms=["HS256"])
     except jwt.PyJWTError:
         return None
+    if not isinstance(payload.get("sub"), str):
+        return None
     user = g.db.one("SELECT * FROM users WHERE id = ? AND active = 1", [payload["sub"]])
+    if user and int(payload.get("tv", 0)) != int(user.get("token_version") or 0):
+        return None  # password changed or sessions revoked since this token was issued
     return user
 
 

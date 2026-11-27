@@ -177,9 +177,12 @@ def _num(v):
     if isinstance(v, Decimal):
         return v
     try:
-        return Decimal(str(v))
+        d = Decimal(str(v))
     except InvalidOperation:
         return None
+    if not d.is_finite() or (d != 0 and not (-30 <= d.adjusted() <= 15)):
+        return None
+    return d
 
 
 def _date(v):
@@ -242,7 +245,7 @@ FUNCS: dict[str, Callable] = {
     "lower": lambda c, s: "" if s is None else str(s).lower(),
     "contains": lambda c, s, t: str(t) in ("" if s is None else str(s)),
     "startsWith": lambda c, s, t: ("" if s is None else str(s)).startswith(str(t)),
-    "matches": lambda c, s, rx: re.fullmatch(str(rx), "" if s is None else str(s)) is not None,
+    "matches": lambda c, s, rx: _safe_match(str(rx), "" if s is None else str(s)),
     "inList": lambda c, x, *opts: any(_cmp("=", x, o) for o in opts),
     "today": lambda c: date.today().isoformat(),
     "dateDiff": lambda c, a, b, unit="'days'": _date_diff(a, b, unit),
@@ -254,6 +257,16 @@ FUNCS: dict[str, Callable] = {
 }
 
 
+_NESTED_QUANT = re.compile(r"\([^)]*[+*][^)]*\)\s*[+*{]")
+
+
+def _safe_match(rx: str, s: str) -> bool:
+    """Regex match with guards against catastrophic backtracking (nested quantifiers) and long input."""
+    if len(rx) > 200 or _NESTED_QUANT.search(rx) or re.search(r"\\\d", rx):
+        raise FormulaError("This pattern is not allowed (nested repetition or back-references).")
+    return re.fullmatch(rx, s[:1000]) is not None
+
+
 def _date_diff(a, b, unit):
     da, db = _date(a), _date(b)
     if not da or not db:
@@ -263,7 +276,20 @@ def _date_diff(a, b, unit):
     return Decimal(days) if u.startswith("day") else Decimal(days) / Decimal(7) if u.startswith("week") else Decimal(days) / Decimal("365.25")
 
 
-def evaluate(node: Node, ctx: Context) -> Any:
+def evaluate(node: Node, ctx: Context, _depth: int = 0) -> Any:
+    """Evaluate a compiled formula; any arithmetic/regex/recursion failure becomes FormulaError."""
+    if _depth == 0:
+        try:
+            return _evaluate(node, ctx)
+        except FormulaError:
+            raise
+        except (ArithmeticError, re.error, RecursionError, ValueError, TypeError, OverflowError) as e:
+            raise FormulaError(f"Cannot evaluate: {type(e).__name__}") from None
+    return _evaluate(node, ctx)
+
+
+def _evaluate(node: Node, ctx: Context) -> Any:
+    evaluate = lambda n, c: _evaluate(n, c)  # noqa: E731,F811  (inner calls skip the wrapper)
     k = node.kind
     if k == "lit":
         return node.value

@@ -294,15 +294,17 @@ def project_samples(project_id: str, hole_ids: list[str] | None = None) -> list[
     return out
 
 
-def dispatched_ids() -> set[str]:
-    return {r["sample_id"] for r in g.db.all("SELECT sample_id FROM dispatch_samples")}
+def dispatched_ids(project_id: str) -> set[str]:
+    """Sample numbers already in a dispatch of this project (numbers are unique per project)."""
+    return {r["sample_id"] for r in g.db.all("SELECT s.sample_id FROM dispatch_samples s JOIN dispatches d ON d.id = s.dispatch_id "
+                                             "WHERE d.project_id = ?", [project_id])}
 
 
 @bp.get("/projects/<pid>/samples")
 @login_required
 def list_samples(pid):
     require_project(pid)
-    used = dispatched_ids()
+    used = dispatched_ids(pid)
     items = project_samples(pid)
     for s in items:
         s["dispatched"] = s["sampleId"] in used
@@ -386,7 +388,7 @@ def list_dispatches(pid):
     q = (request.args.get("q") or "").lower()
     if q:
         rows = [d for d in rows if q in d["number"].lower() or q in (d["laboratory"] or "").lower()]
-    eligible = [s for s in project_samples(pid) if s["sampleId"] not in dispatched_ids()]
+    eligible = [s for s in project_samples(pid) if s["sampleId"] not in dispatched_ids(pid)]
     has_wf = bool(g.db.one("SELECT id FROM workflows LIMIT 1"))
     reason = "" if eligible and has_wf else ("Create an analysis workflow in Site Settings → Sampling first." if not has_wf
                                              else "There are no samples to dispatch. Add sample numbers to a samples table first.")
@@ -401,7 +403,7 @@ def create_dispatch(pid):
     d = request.get_json(silent=True) or {}
     if not g.db.one("SELECT id FROM workflows WHERE id = ?", [d.get("workflowId")]):
         raise ApiError(422, "INVALID", "Choose an analysis workflow.")
-    used = dispatched_ids()
+    used = dispatched_ids(pid)
     wanted = set(d.get("sampleIds") or [])
     samples = [s for s in project_samples(pid, d.get("holeIds")) if s["sampleId"] not in used
                and (not wanted or s["sampleId"] in wanted)]
@@ -412,7 +414,8 @@ def create_dispatch(pid):
         seen.add(s["sampleId"])
     if not samples:
         raise ApiError(422, "NO_SAMPLES", "There are no undispatched samples in the selected drill holes.")
-    n = g.db.one("SELECT COUNT(*) AS n FROM dispatches WHERE project_id = ?", [pid])["n"] + 1
+    nums = [int(r["number"][4:]) for r in g.db.all("SELECT number FROM dispatches WHERE project_id = ?", [pid]) if r["number"][4:].isdigit()]
+    n = max(nums, default=0) + 1
     wf = workflow_dict(g.db.one("SELECT * FROM workflows WHERE id = ?", [d["workflowId"]]))
     row = {"id": new_id(), "project_id": pid, "number": f"DSP-{n:04d}", "workflow_id": d["workflowId"],
            "laboratory": str(d.get("laboratory") or "").strip(), "notes": str(d.get("notes") or "").strip(),

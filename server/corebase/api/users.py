@@ -71,6 +71,7 @@ def update_user(uid: str):
         if len(str(d["password"])) < 8:
             raise ApiError(422, "WEAK_PASSWORD", "Password must be at least 8 characters.")
         upd["password_hash"] = hash_password(str(d["password"]))
+        upd["token_version"] = int(u.get("token_version") or 0) + 1
     if upd:
         g.db.update("users", uid, upd)
     return jsonify(user_dict(g.db.one("SELECT * FROM users WHERE id = ?", [uid])))

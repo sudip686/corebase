@@ -22,6 +22,18 @@ class DatabaseError(Error):
     pass
 
 
+class IntegrityError(DatabaseError):
+    pass
+
+
+class _Errors:  # mirrors psycopg.errors for the classes the app uses
+    IntegrityError = IntegrityError
+    DatabaseError = DatabaseError
+
+
+errors = _Errors()
+
+
 def _lit(v) -> str:
     if v is None:
         return "NULL"
@@ -140,7 +152,7 @@ class Connection:
             elif t == b"Z":
                 break
         if error:
-            raise DatabaseError(error)
+            raise (IntegrityError if error[:2] == "23" else DatabaseError)(error)
         return cols, rows_out, tag
 
     # ---- DB-API surface used by CoreBase

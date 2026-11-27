@@ -1,6 +1,6 @@
 // Reporting (QAQC tiles + Custom Reports), Account, Not found.
 import { ReportsList } from "./reports.js";
-import { html, useState, api, useLoad, Icon, PageHead, Empty, Field, toast, toastError, navigate, fmtDate } from "../lib.js";
+import { html, useState, session, api, useLoad, Icon, PageHead, Empty, Field, toast, toastError, navigate, fmtDate } from "../lib.js";
 
 const CHARTS = { Accuracy: ["Z-Score", "Standard Control"], Precision: ["Duplicate Scatterplot"], Contamination: ["Blank Control"] };
 export function ReportingPage({ tab }) {
@@ -13,7 +13,7 @@ export function ReportingPage({ tab }) {
 
 export function AccountPage({ user }) {
   const [cur, setCur] = useState(""); const [nw, setNw] = useState(""); const [nw2, setNw2] = useState("");
-  const go = () => api.post("/me/password", { current: cur, new: nw }).then(() => { toast("Password changed"); setCur(""); setNw(""); setNw2(""); }, toastError);
+  const go = () => api.post("/me/password", { current: cur, new: nw }).then((r) => { if (r?.token) session.token = r.token; toast("Password changed"); setCur(""); setNw(""); setNw2(""); }, toastError);
   return html`<div class="page-body"><${PageHead} title="Account" />
     <div class="card" style="max-width:480px"><div class="card-title">${user.name}</div><div class="card-body" style="display:flex;flex-direction:column;gap:12px">
       <div class="muted">${user.email} · ${user.isAdmin ? "Administrator" : user.userType}</div>

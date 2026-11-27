@@ -168,7 +168,8 @@ export function Section({ title, children, initial = true }) {
 }
 
 export function Field({ label, required, error, children }) {
-  return html`<div class=${"field" + (error ? " invalid" : "")}><label>${label}${required && html`<span class="req"> *</span>`}</label>${children}${error && html`<span class="err">${error}</span>`}</div>`;
+  // The <label> wraps the control so it gets the label as its accessible name (the asterisk is hidden from it).
+  return html`<div class=${"field" + (error ? " invalid" : "")}><label class="field-wrap"><span class="lbl">${label}${required && html`<span class="req" aria-hidden="true"> *</span>`}</span>${children}</label>${error && html`<span class="err" role="alert">${error}</span>`}</div>`;
 }
 
 /** Destructive delete: user must type the object's name/number (reference pattern). */

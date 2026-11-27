@@ -24,8 +24,8 @@ export function ReportEditor({ id }) {
   const [d, setD] = useState(null); const [preview, setPreview] = useState(null); const [busy, setBusy] = useState(false);
   useEffect(() => { if (isNew) setD({ name: "", description: "", projectId: "", activityId: "", source: "header", columns: [], filter: "", groupBy: "", aggregates: [] }); else if (ld.data) setD({ ...ld.data }); }, [ld.data]);
   const proj = useLoad(() => (d?.projectId ? api.get(`/projects/${d.projectId}`) : Promise.resolve(null)), [d?.projectId]);
-  useEffect(() => { if (d && !d.projectId && projects.data?.items[0]) setD({ ...d, projectId: projects.data.items[0].id }); }, [projects.data, d?.projectId]);
-  useEffect(() => { if (d && proj.data && !proj.data.activities.some((a) => a.id === d.activityId)) setD({ ...d, activityId: proj.data.activities[0]?.id || "" }); }, [proj.data]);
+  useEffect(() => { if (d && !d.projectId && projects.data?.items[0]) setD((x) => ({ ...x, projectId: projects.data.items[0].id })); }, [projects.data, d?.projectId, !!d]);
+  useEffect(() => { if (d && proj.data && !proj.data.activities.some((a) => a.id === d.activityId)) setD((x) => ({ ...x, activityId: proj.data.activities[0]?.id || "" })); }, [proj.data, !!d]);
   const meta = useLoad(() => (d?.projectId && d?.activityId ? api.get(`/reports/columns?projectId=${d.projectId}&activityId=${d.activityId}&source=${d.source}`) : Promise.resolve(null)), [d?.projectId, d?.activityId, d?.source]);
   useEffect(() => { if (!isNew && ld.data) api.get(`/reports/${id}/preview`).then(setPreview, () => {}); }, [ld.data]);
   if (ld.error) return html`<div class="page-body"><${ErrorBox} error=${ld.error} /></div>`;

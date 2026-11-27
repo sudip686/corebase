@@ -16,12 +16,13 @@ WEB_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "w
 
 def create_app(test_config: dict | None = None) -> Flask:
     app = Flask(__name__, static_folder=None)
+    is_pg = os.environ.get("DATABASE_URL", "").startswith("postgres")
     app.config.update(
         DATABASE_URL=os.environ.get("DATABASE_URL", "sqlite:///data/corebase.db"),
         SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
         TOKEN_TTL_SECONDS=int(os.environ.get("TOKEN_TTL_SECONDS", 12 * 3600)),
-        ADMIN_EMAIL=os.environ.get("ADMIN_EMAIL", "admin@corebase.local"),
-        ADMIN_PASSWORD=os.environ.get("ADMIN_PASSWORD", "ChangeMe123!"),
+        ADMIN_EMAIL=os.environ.get("ADMIN_EMAIL") or ("" if is_pg else "admin@corebase.local"),
+        ADMIN_PASSWORD=os.environ.get("ADMIN_PASSWORD") or ("" if is_pg else "ChangeMe123!"),  # local SQLite default only
         ADMIN_NAME=os.environ.get("ADMIN_NAME", "Admin"),
         DEMO_DATA=os.environ.get("DEMO_DATA", "true").lower() == "true",
         RUN_JOBS=os.environ.get("RUN_JOBS", "true").lower() == "true",
@@ -62,6 +63,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             else:
                 sess.rollback()
             sess.close()
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         return resp
 
     @app.teardown_request
@@ -74,6 +76,21 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.errorhandler(ApiError)
     def _api_error(e: ApiError):
         return e.response()
+
+    import sqlite3
+    _integrity: tuple = (sqlite3.IntegrityError,)
+    try:
+        import psycopg
+        _integrity += (psycopg.errors.IntegrityError,)
+    except Exception:  # noqa: BLE001 - psycopg optional locally
+        pass
+
+    @app.errorhandler(_integrity[0])
+    def _integrity_error(_e):
+        return ApiError(409, "CONFLICT", "That name or number is already in use. Choose another and try again.").response()
+
+    for extra in _integrity[1:]:
+        app.register_error_handler(extra, _integrity_error)
 
     @app.errorhandler(413)
     def _too_large(_e):

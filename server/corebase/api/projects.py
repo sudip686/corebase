@@ -235,9 +235,9 @@ def set_members(pid: str):
 @login_required
 def project_schema(pid: str):
     """Header fields and tables of every activity in the project (for export templates, mapping)."""
-    from ..services import activity_bundle
+    from ..services import visible_bundle
     require_project(pid)
-    return jsonify(activities=[activity_bundle(g.db, pa["activity_id"]) for pa in
+    return jsonify(activities=[visible_bundle(g.db, pa["activity_id"], g.user) for pa in
                                g.db.all("SELECT activity_id FROM project_activities WHERE project_id = ?", [pid])])
 
 

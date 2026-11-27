@@ -20,7 +20,7 @@ def login():
     user = g.db.one("SELECT * FROM users WHERE email = ?", [email])
     if not user or not user["active"] or not verify_password(str(data.get("password", "")), user["password_hash"]):
         raise ApiError(401, "INVALID_LOGIN", "Email or password is incorrect.")
-    return jsonify(token=make_token(user["id"]), user=me_dict(user))
+    return jsonify(token=make_token(user["id"], user.get("token_version")), user=me_dict(user))
 
 
 @bp.get("/me")
@@ -38,5 +38,6 @@ def change_password():
     new = str(data.get("new", ""))
     if len(new) < 8:
         raise ApiError(422, "WEAK_PASSWORD", "New password must be at least 8 characters.")
-    g.db.update("users", g.user["id"], {"password_hash": hash_password(new)})
-    return jsonify(ok=True)
+    tv = int(g.user.get("token_version") or 0) + 1
+    g.db.update("users", g.user["id"], {"password_hash": hash_password(new), "token_version": tv})
+    return jsonify(ok=True, token=make_token(g.user["id"], tv))  # other sessions are signed out

@@ -212,6 +212,7 @@ _COLUMNS = [
     ("posts", "edited", "INTEGER NOT NULL DEFAULT 0"),
     ("workflows", "header_id", "TEXT"),
     ("dispatches", "header_values", "TEXT"),
+    ("users", "token_version", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 

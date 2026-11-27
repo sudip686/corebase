@@ -38,6 +38,8 @@ def to_decimal(v: Any) -> Decimal | None:
         raise ValueError(f"not a number: {v!r}") from None
     if not d.is_finite():
         raise ValueError("not finite")
+    if d != 0 and not (-30 <= d.adjusted() <= 15):
+        raise ValueError("out of range")  # keeps stored text small and arithmetic exact
     return d
 
 

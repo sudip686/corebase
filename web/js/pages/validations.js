@@ -28,7 +28,7 @@ export function ValidationEditor({ id }) {
   const [d, setD] = useState(null); const [check, setCheck] = useState(null); const [saving, setSaving] = useState(false);
   useEffect(() => { if (isNew) setD({ name: "", description: "", scope: "table", targetId: "", formula: "", severity: "error", message: "", field: "", active: true }); else if (rule.data) setD({ ...rule.data }); }, [rule.data]);
   const targets = d?.scope === "header" ? headers.data?.items || [] : tables.data?.items || [];
-  useEffect(() => { if (d && !d.targetId && targets[0]) setD({ ...d, targetId: targets[0].id }); }, [targets.length, d?.scope]);
+  useEffect(() => { if (d && !d.targetId && targets[0]) setD((x) => ({ ...x, targetId: targets[0].id })); }, [targets.length, d?.scope, !!d, d?.targetId]);
   useEffect(() => {
     if (!d?.targetId) return;
     const t = setTimeout(() => api.post("/config/validations/check", { scope: d.scope, targetId: d.targetId, formula: d.formula }).then(setCheck, () => {}), 250);
@@ -68,6 +68,6 @@ export function ValidationEditor({ id }) {
       <div class="row" style="align-items:flex-start;gap:16px">
         <div style="flex:1"><div class="section-title">Inputs</div>${(check?.inputs || []).map((n) => html`<button class="btn text" style="height:24px" onClick=${() => insert(`{${n}}`)}>{${n}}</button>`)}</div>
         <div style="flex:1"><div class="section-title">Functions</div>${(check?.functions || []).map((n) => html`<button class="btn text" style="height:24px" onClick=${() => insert(`${n}()`)}>${n}()</button>`)}</div></div>
-      <div class="small muted">Text in single quotes ('BAS'), {Input} for a column or field, and / or / not, = != &lt; &lt;= &gt; &gt;=, + - * /, ( ) or [ ]. Use prevRow({To}) and nextRow({From}) for neighbouring intervals, headerValue('Field') for header values.</div>
+      <div class="small muted">Text in single quotes ('BAS'), {Input} for a column or field, and / or / not, = != ${"<"} ${"<="} ${">"} ${">="}, + - * /, ( ) or [ ]. Use prevRow({To}) and nextRow({From}) for neighbouring intervals, headerValue('Field') for header values.</div>
     </div></div></div></div>`;
 }

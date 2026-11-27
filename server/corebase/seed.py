@@ -19,6 +19,9 @@ GRIDS = [
 
 def seed(db: Session, cfg: dict) -> None:
     if not db.one("SELECT id FROM users LIMIT 1"):
+        pw = cfg.get("ADMIN_PASSWORD") or ""
+        if len(pw) < 8 or not (cfg.get("ADMIN_EMAIL") or "").strip():
+            raise RuntimeError("Set ADMIN_EMAIL and ADMIN_PASSWORD (at least 8 characters) to create the first administrator.")
         db.insert("users", {"id": new_id(), "email": cfg["ADMIN_EMAIL"].lower().strip(),
                             "name": cfg["ADMIN_NAME"], "password_hash": hash_password(cfg["ADMIN_PASSWORD"]),
                             "is_admin": 1, "user_type": "user", "active": 1, "created_at": now()})

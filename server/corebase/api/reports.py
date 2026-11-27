@@ -10,7 +10,7 @@ from ..db import dumps, loads, new_id, now
 from ..domain import formula as F
 from ..errors import ApiError
 from ..security import login_required, require_project
-from ..services import activity_bundle, computed_header, evaluate_table, rows_for, user_name
+from ..services import computed_header, evaluate_table, rows_for, user_name, visible_bundle
 from .projects import page_args, visible_projects
 
 bp = Blueprint("reports", __name__)
@@ -47,7 +47,7 @@ def _rows(project_id: str, activity_id: str, source: str, cols: list[dict]) -> l
     """Raw report rows keyed by column key (values as stored text/bools)."""
     from .coordinates import coords_of
     out = []
-    bundle = activity_bundle(g.db, activity_id)
+    bundle = visible_bundle(g.db, activity_id, g.user)
     for h in g.db.all("SELECT * FROM holes WHERE project_id = ? AND activity_id = ? ORDER BY hole_number", [project_id, activity_id]):
         hv, _, _ = computed_header(g.db, h, bundle["header"])
         base = {"hole": h["hole_number"], "status": h["status"], "state": h["state"]}
@@ -68,7 +68,7 @@ def _rows(project_id: str, activity_id: str, source: str, cols: list[dict]) -> l
 
 
 def run_report(r: dict, limit: int | None = None) -> dict:
-    bundle = activity_bundle(g.db, r["activity_id"])
+    bundle = visible_bundle(g.db, r["activity_id"], g.user)
     cols = source_columns(bundle, r["source"])
     by_key = {c["key"]: c for c in cols}
     names = {c["name"]: c["key"] for c in cols}
@@ -144,7 +144,7 @@ def _clean(d: dict, current: dict | None = None) -> dict:
     if not g.db.one("SELECT 1 AS x FROM project_activities WHERE project_id = ? AND activity_id = ?", [pid, aid]):
         raise ApiError(422, "INVALID", "Choose an activity of the project.")
     source = d.get("source", current["source"] if current else "header")
-    cols = source_columns(activity_bundle(g.db, aid), source)
+    cols = source_columns(visible_bundle(g.db, aid, g.user), source)
     keys = {c["key"] for c in cols}
     names = {c["name"] for c in cols}
     flt = str(d.get("filter", current["filter_formula"] if current else "") or "").strip()
@@ -183,7 +183,9 @@ def list_reports():
 def report_columns():
     pid, aid, source = request.args.get("projectId", ""), request.args.get("activityId", ""), request.args.get("source", "header")
     require_project(pid)
-    b = activity_bundle(g.db, aid)
+    if not g.db.one("SELECT 1 AS x FROM project_activities WHERE project_id = ? AND activity_id = ?", [pid, aid]):
+        raise ApiError(404, "NOT_FOUND", "Activity not found in this project.")
+    b = visible_bundle(g.db, aid, g.user)
     return jsonify(columns=source_columns(b, source), tables=[{"id": t["id"], "name": t["name"]} for t in b["tables"]],
                    functions=sorted(F.FUNCS))
 

@@ -24,7 +24,7 @@ function HeaderField({ def, value, issues, lists, disabled, onCommit, file, hole
   } else if (def.type === "checkbox") {
     input = html`<label class="check"><input type="checkbox" ...${common} checked=${!!value} onChange=${(e) => commit(e.target.checked)} />${def.name}</label>`;
   } else if (def.type === "date") {
-    input = html`<input type="date" ...${common} value=${local} onInput=${(e) => setLocal(e.target.value)} onBlur=${(e) => commit(e.target.value)} />`;
+    input = html`<input type="date" ...${common} value=${local} onInput=${(e) => setLocal(e.target.value)} onChange=${(e) => commit(e.target.value)} onBlur=${(e) => commit(e.target.value)} />`;
   } else if (def.type === "file") {
     input = html`<div class="row">${file ? html`<a href=${fileUrl(file.id)}><${Icon} name="file" size="14" /> ${file.filename}</a>
         ${!disabled && html`<button class="iconbtn" aria-label="Remove file" onClick=${() => onFile(def.id, null)}><${Icon} name="x" size="14" /></button>`}`
@@ -132,20 +132,22 @@ function TableGrid({ hole, table, editable, onState, state, onContext }) {
   };
 
   // Saves are serialised. Edits made to the blank row before its create returns are routed to the
-  // row that create made (blankGen/blankMap), so fast typing never creates duplicate rows.
-  const queue = useRef(Promise.resolve()); const blankGen = useRef(0); const blankMap = useRef({}); const versions = useRef({});
-  const save = useCallback((row, gen) => {
+  // row that create made (blankMap, keyed by the blank row object), so fast typing never creates duplicate rows.
+  // The blank row's data object identifies "this" blank row: edits made to it before the grid redraws
+  // (fast typing: From, Tab, To) update the row its first edit created instead of creating another.
+  const queue = useRef(Promise.resolve()); const blankMap = useRef(new WeakMap()); const versions = useRef({});
+  const save = useCallback((row) => {
     const snapshot = { from: row.from ?? "", to: row.to ?? "", values: { ...(row.values || {}) } };
     queue.current = queue.current.then(async () => {
       let id = row.id;
-      if (id === BLANK && blankMap.current[gen]) id = blankMap.current[gen];
+      if (id === BLANK && blankMap.current.has(row)) id = blankMap.current.get(row);
       const up = { ...snapshot };
       const tmp = "tmp" + ++tmpSeq;
       if (id === BLANK) up.id = tmp; else { up.id = id; if (versions.current[id] != null) up.version = versions.current[id]; }
       try {
         const st = await api.post(`/holes/${hole.id}/tables/${table.id}/rows/batch`, { upserts: [up] });
         st.rows.forEach((r) => { versions.current[r.id] = r.version; });
-        if (id === BLANK && st.idMap?.[tmp]) { blankMap.current[gen] = st.idMap[tmp]; blankGen.current++; }
+        if (id === BLANK && st.idMap?.[tmp]) blankMap.current.set(row, st.idMap[tmp]);
         onState(st);
       } catch (e) { toastError(e); onState({ ...latest.current }); }
     });
@@ -187,7 +189,7 @@ function TableGrid({ hole, table, editable, onState, state, onContext }) {
       enterNavigatesVerticallyAfterEdit: true, tooltipShowDelay: 200, undoRedoCellEditing: true,
       rowClassRules: { "blank-row": (p) => !!p.data.blank },
       isExternalFilterPresent: () => onlyErrors.current, doesExternalFilterPass: (n) => (n.data.issues || []).length > 0,
-      onCellValueChanged: (p) => { if (p.oldValue === p.newValue) return; save(p.data, blankGen.current); },
+      onCellValueChanged: (p) => { if (p.oldValue === p.newValue) return; save(p.data); },
       preventDefaultOnContextMenu: true,
       onCellContextMenu: (p) => {
         if (!editable || p.data.blank) return;

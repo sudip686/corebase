@@ -91,7 +91,7 @@ table.grid td { height: var(--row-h); padding: 0 10px; border-bottom: 1px solid 
 table.grid tr:hover td { background: #F7F9FC; }
 table.grid tr.sel td { background: var(--c-primary-l); }
 table.grid td.chk, table.grid th.chk { width: 34px; }
-table.grid td.menu, table.grid th.menu { width: 40px; text-align: right; }
+table.grid td.menu, table.grid th.menu { width: 44px; min-width: 44px; text-align: right; }
 .empty { text-align: center; padding: 48px 16px; color: var(--c-text-2); }
 .empty .big { font-size: 16px; font-weight: 600; color: var(--c-text); margin: 10px 0 4px; }
 .bulkbar { display: flex; gap: 6px; align-items: center; background: var(--c-primary-l); padding: 6px 10px; border-radius: var(--radius); }
@@ -124,12 +124,12 @@ table.grid td.menu, table.grid th.menu { width: 40px; text-align: right; }
 
 /* ---------- menus / modals / toasts ---------- */
 .menu-wrap { position: relative; display: inline-block; }
-.menu { position: absolute; right: 0; top: 100%; z-index: 50; background: #fff; border: 1px solid var(--c-border); border-radius: var(--radius); box-shadow: var(--shadow-lg); min-width: 170px; padding: 4px 0; }
-.menu.left { left: 0; right: auto; }
-.menu button { display: flex; width: 100%; gap: 8px; align-items: center; padding: 7px 12px; border: 0; background: none; cursor: pointer; text-align: left; color: var(--c-text); font-size: 13px; }
-.menu button:hover { background: var(--c-bg); }
-.menu button:disabled { color: var(--c-text-3); cursor: default; background: none; }
-.menu hr { border: 0; border-top: 1px solid var(--c-border); margin: 4px 0; }
+div.menu { position: absolute; right: 0; top: 100%; z-index: 50; background: #fff; border: 1px solid var(--c-border); border-radius: var(--radius); box-shadow: var(--shadow-lg); min-width: 170px; padding: 4px 0; }
+div.menu.left { left: 0; right: auto; }
+div.menu button { display: flex; width: 100%; gap: 8px; align-items: center; padding: 7px 12px; border: 0; background: none; cursor: pointer; text-align: left; color: var(--c-text); font-size: 13px; }
+div.menu button:hover { background: var(--c-bg); }
+div.menu button:disabled { color: var(--c-text-3); cursor: default; background: none; }
+div.menu hr { border: 0; border-top: 1px solid var(--c-border); margin: 4px 0; }
 .overlay { position: fixed; inset: 0; background: rgba(15,27,45,.45); display: grid; place-items: center; z-index: 100; }
 .modal { background: #fff; border-radius: 6px; box-shadow: var(--shadow-lg); width: 460px; max-width: calc(100vw - 32px); max-height: calc(100vh - 64px); display: flex; flex-direction: column; }
 .modal.wide { width: 640px; }
@@ -137,7 +137,9 @@ table.grid td.menu, table.grid th.menu { width: 40px; text-align: right; }
 .modal .mb { padding: 8px 20px 12px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
 .modal .mf { padding: 12px 20px 16px; display: flex; justify-content: space-between; gap: 8px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
-.field > label { font-size: 12px; color: var(--c-text-2); font-weight: 500; }
+.field-wrap { display: flex; flex-direction: column; gap: 4px; }
+.field .lbl { font-size: 12px; color: var(--c-text-2); font-weight: 500; }
+.field .lbl:empty { display: none; }
 .field .err { color: var(--c-error); font-size: 11px; }
 .field.invalid input, .field.invalid select { border-color: var(--c-error); background: var(--c-error-bg); }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13px; }

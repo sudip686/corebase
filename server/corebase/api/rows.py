@@ -87,9 +87,15 @@ def batch(hid: str, tid: str):
         if table["rule_type"] == "data":
             frm = None
         rid = u.get("id")
+        if rid is not None and not isinstance(rid, str):
+            raise ApiError(422, "INVALID", "Row id must be text.")
         if rid in existing:
             cur = existing[rid]
-            if u.get("version") is not None and int(u["version"]) != cur["version"]:
+            try:
+                stale = u.get("version") is not None and int(u["version"]) != cur["version"]
+            except (TypeError, ValueError):
+                raise ApiError(422, "INVALID", "version must be a number.") from None
+            if stale:
                 raise ApiError(409, "VERSION_CONFLICT", "This row was changed by someone else. Reload the table.")
             upd = {"depth_from": frm, "depth_to": to, "vals": dumps(vals), "version": cur["version"] + 1,
                    "updated_by": g.user["id"], "updated_at": t}
@@ -134,12 +140,18 @@ def generate(hid: str, tid: str):
         pairs = V.generate_rows(d.get("start"), d.get("end"), d.get("interval"))
     except ValueError as e:
         raise ApiError(422, "INVALID", str(e)) from None
+    have = g.db.one("SELECT COUNT(*) AS n FROM table_rows WHERE hole_id = ? AND table_id = ?", [hid, tid])["n"]
+    if have + len(pairs) > MAX_ROWS_PER_TABLE:
+        raise ApiError(422, "TOO_MANY_ROWS", f"A table can hold at most {MAX_ROWS_PER_TABLE} rows per drill hole. Use a larger interval.")
     t = now()
     for f, to in pairs:
         g.db.insert("table_rows", {"id": new_id(), "hole_id": hid, "table_id": tid, "depth_from": f,
                                    "depth_to": to, "vals": "{}", "version": 1, "created_by": g.user["id"],
                                    "created_at": t, "updated_by": g.user["id"], "updated_at": t})
     return jsonify(table_state(g.db, hid, table))
+
+
+MAX_ROWS_PER_TABLE = 10000
 
 
 def _new_row(hid: str, tid: str, frm, to, vals: dict, t: str) -> str:
