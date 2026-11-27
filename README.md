@@ -119,6 +119,23 @@ PostgreSQL on every push. When you add a feature, add a `@check` to `run.py`.
 - CI (`.github/workflows/ci.yml`) runs the tests on SQLite and PostgreSQL 16, the web checks, the headless smoke test and a Docker build on every push and PR.
 - `tools/pgshim/` is a tiny test-only stand-in for psycopg, for machines where the driver can't be installed (`PYTHONPATH=tools/pgshim`); production uses the real psycopg from requirements.txt.
 
+## AI assistant (self-hosted model)
+
+**Ask AI** (top bar) answers questions about your data: lithology metres, top assays, QAQC failures, hole details.
+The model never touches the database; it calls five read-only tools (`server/corebase/ai.py`) that run as the
+signed-in user, and CoreBase computes the numbers. Any OpenAI-compatible server works (llama.cpp, vLLM, Ollama).
+
+POC setup with a Kaggle notebook (free T4 x2):
+1. Run the notebook's setup cell (builds llama.cpp, downloads the GGUF), then paste `tools/ai/kaggle_cell.py`
+   as the next cell and run it. It restarts `llama-server` with a 16k context and an API key, opens a
+   Cloudflare quick tunnel and prints the URL + key.
+2. In CoreBase → Site Settings → AI Assistant: tick *Enable*, paste the URL, model name and key → Save → Test connection.
+3. Optional, to skip step 2 every session: set `AI_REGISTER_SECRET` (≥16 random chars) in Render → Environment and
+   the same value as Kaggle secret `COREBASE_AI_SECRET`; the cell then registers itself.
+
+Limits: the tunnel URL changes each session; Kaggle sessions stop after 12 h and GPU time is ~30 h/week; when
+the notebook is stopped, Ask AI shows "model offline". Tests use `tools/ai/fake_llm.py` (no GPU needed).
+
 ## Licence and clean-room note
 
 CoreBase is an independent product. It uses its own name, branding, text and code, and contains no third-party product assets.

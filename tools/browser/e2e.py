@@ -102,7 +102,7 @@ def main():
             def on_console(m):
                 if m.type == "error":
                     t = m.text
-                    if re.search(r"Failed to load resource: the server responded with a status of (4\d\d)", t):
+                    if re.search(r"Failed to load resource: the server responded with a status of (4\d\d|503)", t):
                         return  # expected API refusals are asserted in the UI instead
                     if t.startswith("Warning:") or "React" in t or "%s" in t or "<option>" in t or "defaultValue" in t:
                         run.warnings.add(t[:160])
@@ -363,6 +363,37 @@ def main():
                 expect(page.get_by_text("Preview")).to_be_visible(timeout=T)
                 expect(page.locator("td", has_text="MX-000").first).to_be_visible(timeout=T)
             run.step("Reporting: QAQC chart and a custom report preview", reporting)
+
+            def ai_assistant():
+                sys.path.insert(0, str(ROOT / "tools" / "ai"))
+                import fake_llm
+                srv = fake_llm.serve(0)
+                url = f"http://127.0.0.1:{srv.server_address[1]}"
+                page.goto(BASE + "/#/configuration")
+                page.get_by_role("link", name="AI Assistant").click()
+                page.get_by_label("Enable the Ask AI assistant").check()
+                page.locator(".field", has_text="Model URL").locator("input").fill(url)
+                page.locator(".field", has_text="Model name").locator("input").fill("fake-qwen")
+                page.get_by_role("button", name="Save", exact=True).click()
+                toast("AI settings saved")
+                page.get_by_role("button", name="Test connection").click()
+                expect(page.get_by_text("✓ Online")).to_be_visible(timeout=T)
+                page.get_by_role("button", name="Ask AI").click()
+                drawer = page.get_by_role("dialog", name="Ask AI")
+                expect(drawer.get_by_text("fake-qwen")).to_be_visible(timeout=T)
+                drawer.get_by_label("Question").fill("Tell me about hole MX-000")
+                drawer.get_by_label("Question").press("Enter")
+                expect(drawer.locator(".ai-msg.bot", has_text="is in_progress")).to_be_visible(timeout=T)
+                drawer.get_by_text("How I got this").click()
+                expect(drawer.locator(".ai-steps code", has_text="get_hole")).to_be_visible()
+                drawer.locator(".ai-md a", has_text="MX-000").click()
+                expect(page.locator(".title", has_text="MX-000")).to_be_visible(timeout=T)
+                srv.shutdown(); srv.server_close()
+                drawer.get_by_label("Question").fill("Which projects do we have?")
+                drawer.get_by_role("button", name="Ask", exact=True).click()
+                expect(drawer.locator(".ai-msg.err")).to_be_visible(timeout=T)
+                drawer.get_by_role("button", name="Close").click()
+            run.step("AI assistant: settings, test connection, ask, hole link, offline error", ai_assistant)
 
             def logout():
                 page.locator(".userblock").click()

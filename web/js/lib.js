@@ -95,7 +95,7 @@ const P = {
   user: "M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0", check: "M5 12l5 5 9-10", x: "M6 6l12 12M18 6L6 18",
   rows: "M4 6h16M4 12h16M4 18h16M2 6h.01", jump: "M12 4v16M6 14l6 6 6-6", state: "M4 12h16M12 4v16", logout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10",
   map: "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14", striplog: "M6 3v18M10 3h8v6h-8zM10 9h8v6h-8zM10 15h8v6h-8z",
-  db: "M4 6c0-2 16-2 16 0v12c0 2-16 2-16 0zM4 6c0 2 16 2 16 0M4 12c0 2 16 2 16 0", alert: "M12 3l10 18H2zM12 10v5M12 18h.01",
+  db: "M4 6c0-2 16-2 16 0v12c0 2-16 2-16 0zM4 6c0 2 16 2 16 0M4 12c0 2 16 2 16 0", spark: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z", alert: "M12 3l10 18H2zM12 10v5M12 18h.01",
 };
 export const Icon = ({ name, size = 16, style }) => html`<svg class="icon" viewBox="0 0 24 24" width=${size} height=${size} style=${style}><path d=${P[name] || P.file} /></svg>`;
 

@@ -1,4 +1,5 @@
 // SCR-50 Site Settings + library collections and builders (Lists, Tables, Headers, Activities, Projects, Users).
+import { AiSettings } from "./ai.js";
 import { SamplingSettings } from "./sampling.js";
 import { ValidationsList, ValidationEditor } from "./validations.js";
 import { html, useState, useEffect, useRef, session, api, useLoad, Loading, ErrorBox, Icon, PageHead, Empty, Menu, Modal, Field, Search, Section, Panel,
@@ -29,7 +30,7 @@ function Cards() {
       ${card("Sampling", "Configure sample lists, dispatch fields and analysis workflows.", [["Sample Lists", "/configuration/sampling?tab=analytes"], ["Lab Services", "/configuration/sampling?tab=services"], ["Reference Material", "/configuration/sampling?tab=crms"], ["Dispatch Headers", "/configuration/headers"], ["Analysis Workflows", "/configuration/sampling?tab=workflows"]])}
       ${card("Validations and Workflows", "Formula rules that check header fields and table rows.", [["Validations", "/configuration/validations"]])}
       ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups", "/configuration/groups"], ["Projects", "/configuration/projects"], ["Grids", "/configuration/grids"]])}
-      ${card("Integrations", "Connect CoreBase to other systems.", [["API (planned)"]])}
+      ${card("Integrations", "Connect CoreBase to other systems.", [["AI Assistant", "/configuration/ai"], ["API (planned)"]])}
       ${card("Account", "Manage users and categories.", [["Users", "/configuration/users"], ["Categories", "/configuration/categories"], ["Tech Previews"]])}
     </div></div>`;
 }
@@ -355,6 +356,7 @@ export function SettingsRouter({ path, query = {} }) {
   const parts = path.split("/").filter(Boolean); // configuration, kind, id
   const kind = parts[1], id = parts[2];
   if (!kind) return html`<${Cards} />`;
+  if (kind === "ai") return html`<${AiSettings} />`;
   if (kind === "sampling") return html`<${SamplingSettings} tab=${query.tab || "analytes"} />`;
   if (kind === "validations") return id ? html`<${ValidationEditor} key=${id} id=${id} />` : html`<${ValidationsList} />`;
   if (!KINDS[kind]) return html`<div class="page-body"><${Empty} icon="alert" title="Page not found" /></div>`;

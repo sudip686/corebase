@@ -11,6 +11,7 @@ import { StriplogPage } from "./pages/striplog.js";
 import { DispatchPage, QaqcChart } from "./pages/sampling.js";
 import { ReportEditor } from "./pages/reports.js";
 import { SettingsRouter } from "./pages/settings.js";
+import { AskPanel } from "./pages/ai.js";
 
 const NAV = [
   { href: "/home", label: "Home", icon: "home", match: /^\/home/ },
@@ -75,7 +76,9 @@ function Bell() {
 
 function Shell({ user, onLogout, children, path }) {
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem("corebase.nav") === "c"; } catch { return false; } });
-  const [fb, setFb] = useState(false); const [wn, setWn] = useState(false);
+  const [fb, setFb] = useState(false); const [wn, setWn] = useState(false); const [ask, setAsk] = useState(false);
+  const [aiOn, setAiOn] = useState(false);
+  useEffect(() => { api.get("/ai/status").then((s) => setAiOn(s.enabled), () => {}); }, []);
   const [seenWn, setSeenWn] = useState(() => { try { return localStorage.getItem("corebase.wn") === RELEASE; } catch { return true; } });
   const toggle = () => { const v = !collapsed; setCollapsed(v); try { localStorage.setItem("corebase.nav", v ? "c" : ""); } catch { /* */ } };
   return html`<div class=${"shell" + (collapsed ? " collapsed" : "")}>
@@ -88,6 +91,7 @@ function Shell({ user, onLogout, children, path }) {
     <header class="topbar">
       <button class="iconbtn" aria-label="Collapse menu" onClick=${toggle}><${Icon} name="menu" /></button>
       <span class="spacer"></span>
+      ${(aiOn || user.isAdmin) && html`<button class="btn outline ai-btn" onClick=${() => setAsk(!ask)} aria-pressed=${ask}><${Icon} name="spark" />Ask AI</button>`}
       <${Bell} />
       <button class="iconbtn" aria-label="What's New" title="What's New" onClick=${() => setWn(true)}><${Icon} name="gift" />${!seenWn && html`<span class="dot"></span>`}</button>
       <${Menu} items=${[{ label: "Account", icon: "user", onClick: () => navigate("/account") },
@@ -99,6 +103,7 @@ function Shell({ user, onLogout, children, path }) {
     </header>
     <main class="main">${children}</main>
     <footer class="footer">© ${new Date().getFullYear()} CoreBase · build ${user.build || "local"}</footer>
+    ${ask && html`<${AskPanel} user=${user} onClose=${() => setAsk(false)} />`}
     ${fb && html`<${Feedback} onClose=${() => setFb(false)} />`}
     ${wn && html`<${WhatsNew} build=${user.build} onClose=${() => { setWn(false); setSeenWn(true); try { localStorage.setItem("corebase.wn", RELEASE); } catch { /* */ } }} />`}
   </div>`;

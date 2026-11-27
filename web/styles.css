@@ -200,3 +200,26 @@ div.menu hr { border: 0; border-top: 1px solid var(--c-border); margin: 4px 0; }
 .errbox { background: var(--c-error-bg); color: var(--c-error); padding: 8px 12px; border-radius: var(--radius); font-size: 13px; }
 .mapbox { height: 180px; border-radius: var(--radius); border: 1px solid var(--c-border); }
 .mapbox.big { height: 320px; }
+
+/* ---------------------------------------------------------------- AI assistant */
+.ai-btn { gap: 6px; height: 32px; }
+.ai-drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(480px, 100vw); background: var(--c-surface); border-left: 1px solid var(--c-border);
+  box-shadow: var(--shadow-lg); z-index: 80; display: flex; flex-direction: column; }
+.ai-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--c-border); }
+.ai-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; } .ai-dot.on { background: #1E9E5A; } .ai-dot.off { background: #C9CED6; }
+.ai-body { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.ai-note { background: #FFF6E5; border: 1px solid #F3D9A4; border-radius: var(--radius); padding: 8px 10px; font-size: 13px; }
+.ai-hello { display: flex; flex-direction: column; gap: 6px; }
+.ai-sugg { text-align: left; border: 1px solid var(--c-border); background: #fff; border-radius: var(--radius); padding: 7px 10px; cursor: pointer; font-size: 13px; color: var(--c-text); }
+.ai-sugg:hover { background: var(--c-bg); }
+.ai-msg { max-width: 92%; padding: 8px 10px; border-radius: 10px; font-size: 13px; line-height: 1.45; }
+.ai-msg.user { align-self: flex-end; background: var(--c-primary); color: #fff; white-space: pre-wrap; }
+.ai-msg.bot { align-self: flex-start; background: var(--c-bg); border: 1px solid var(--c-border); }
+.ai-msg.err { background: #FDECEC; border-color: #F2B8B8; }
+.ai-md p { margin: 0 0 6px; } .ai-md ul { margin: 0 0 6px; padding-left: 18px; } .ai-md p:last-child { margin-bottom: 0; }
+.ai-md code, .ai-steps code { background: #fff; border: 1px solid var(--c-border); border-radius: 3px; padding: 0 3px; font-size: 12px; }
+.ai-tablewrap { overflow: auto; margin: 4px 0 6px; } .ai-tablewrap table.grid th, .ai-tablewrap table.grid td { height: 26px; font-size: 12px; }
+.ai-steps { margin-top: 6px; font-size: 11px; color: var(--c-text-2); } .ai-steps div { margin-top: 4px; word-break: break-word; }
+.ai-input { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--c-border); align-items: flex-end; }
+.ai-input textarea { flex: 1; resize: none; }
+.ai-foot { padding: 0 12px 8px; font-size: 11px; }
