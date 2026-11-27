@@ -149,6 +149,66 @@ FROM_KEYS = {"from", "depthfrom", "fromdepth", "depth"}
 TO_KEYS = {"to", "depthto", "todepth"}
 
 
+XLSX_MAX_SHEETS = 20
+XLSX_MAX_ROWS = 200_000
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _cell_text(v) -> str:
+    import datetime as _dt
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "TRUE" if v else "FALSE"
+    if isinstance(v, _dt.datetime):
+        return v.date().isoformat() if (v.hour, v.minute, v.second, v.microsecond) == (0, 0, 0, 0) else v.isoformat(sep=" ")
+    if isinstance(v, (_dt.date, _dt.time)):
+        return v.isoformat()
+    if isinstance(v, float):
+        if v != v or v in (float("inf"), float("-inf")):
+            return ""
+        return str(int(v)) if v.is_integer() and abs(v) < 1e15 else repr(v)
+    return str(v).strip()
+
+
+def xlsx_sheets(data: bytes) -> list[tuple[str, list[list[str]]]]:
+    """Every non-empty worksheet of an .xlsx as rows of text (cached formula values, ISO dates)."""
+    from openpyxl import load_workbook
+    try:
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as e:  # noqa: BLE001 - corrupt / not a real xlsx
+        raise ValueError(f"not a readable Excel file ({type(e).__name__})") from None
+    out = []
+    try:
+        for ws in wb.worksheets[:XLSX_MAX_SHEETS]:
+            rows = []
+            for i, r in enumerate(ws.iter_rows(values_only=True)):
+                if i >= XLSX_MAX_ROWS:
+                    raise ValueError(f"sheet {ws.title} has more than {XLSX_MAX_ROWS} rows")
+                rows.append([_cell_text(v) for v in r])
+            while rows and not any(rows[-1]):
+                rows.pop()
+            if not rows:
+                continue
+            width = max(i + 1 for r in rows for i, v in enumerate(r) if v) if any(any(r) for r in rows) else 0
+            out.append((ws.title, [(r + [""] * width)[:width] for r in rows]))
+    finally:
+        wb.close()
+    return out
+
+
+def expand_upload(filename: str, data: bytes) -> list[tuple[str, bytes]]:
+    """A .csv stays as is; an .xlsx becomes one CSV per non-empty sheet named '<workbook> - <sheet>.csv'."""
+    name = filename or "upload.csv"
+    if not name.lower().endswith(".xlsx"):
+        return [(name, data)]
+    stem = name[:-5]
+    sheets = xlsx_sheets(data)
+    if not sheets:
+        raise ValueError("the workbook has no data")
+    return [(f"{stem} - {title}.csv" if len(sheets) > 1 else f"{stem}.csv", write_csv(rows)) for title, rows in sheets]
+
+
 def read_csv(data: bytes) -> list[list[str]]:
     try:
         text = data.decode("utf-8-sig")

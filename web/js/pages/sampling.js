@@ -163,7 +163,7 @@ function CertificateUpload({ dispatch, onDone }) {
       toast(`Certificate v${r.version}: ${r.results} results` + (r.unknownSamples.length ? ` · ${r.unknownSamples.length} unknown sample IDs (${r.unknownSamples.slice(0, 5).join(", ")})` : ""), r.unknownSamples.length ? "error" : "ok");
       onDone(r.dispatch); } catch (e) { toastError(e); }
   };
-  return html`<button class="btn outline" onClick=${() => input.current.click()}><${Icon} name="upload" />Import Certificate</button><input type="file" accept=".csv" hidden ref=${input} onChange=${(e) => e.target.files[0] && up(e.target.files[0])} />`;
+  return html`<button class="btn outline" onClick=${() => input.current.click()}><${Icon} name="upload" />Import Certificate</button><input type="file" accept=".csv,.xlsx" hidden ref=${input} onChange=${(e) => e.target.files[0] && up(e.target.files[0])} />`;
 }
 
 function StatusModal({ results, onClose, onApply }) {

@@ -118,7 +118,7 @@ function ImportDialog({ project, onClose, onDone }) {
   const [step, setStep] = useState(1); const [preview, setPreview] = useState(null); const [mapping, setMapping] = useState({});
   const [existing, setExisting] = useState("update"); const [busy, setBusy] = useState(false); const [savePreset, setSavePreset] = useState(true);
   const input = useRef();
-  const add = (list) => setFiles((f) => [...f, ...[...list].filter((x) => x.name.toLowerCase().endsWith(".csv"))]);
+  const add = (list) => setFiles((f) => [...f, ...[...list].filter((x) => /\.(csv|xlsx)$/i.test(x.name))]);
   const form = () => { const fd = new FormData(); fd.append("activityId", activityId); files.forEach((f) => fd.append("files", f)); return fd; };
   const next = async () => {
     setBusy(true);
@@ -146,8 +146,8 @@ function ImportDialog({ project, onClose, onDone }) {
       <${Field} label="Activity" required><select value=${activityId} onChange=${(e) => setA(e.target.value)}>${project.activities.map((a) => html`<option value=${a.id}>${a.name}</option>`)}</select></${Field}></div>
     <div class=${"dropzone" + (over ? " over" : "")} onDragOver=${(e) => { e.preventDefault(); setOver(true); }} onDragLeave=${() => setOver(false)}
       onDrop=${(e) => { e.preventDefault(); setOver(false); add(e.dataTransfer.files); }}>
-      <${Icon} name="upload" size="28" /><div>Drag & Drop CSV file(s) here or <a onClick=${() => input.current.click()}>browse</a>.</div>
-      <input ref=${input} type="file" accept=".csv" multiple hidden onChange=${(e) => add(e.target.files)} /></div>
+      <${Icon} name="upload" size="28" /><div>Drag & Drop CSV or Excel (.xlsx) file(s) here or <a onClick=${() => input.current.click()}>browse</a>.</div>
+      <input ref=${input} type="file" accept=".csv,.xlsx" multiple hidden onChange=${(e) => add(e.target.files)} /></div>
     ${files.length > 0 && html`<div>${files.map((f, i) => html`<div class="row small"><${Icon} name="file" />${f.name}<span class="muted">${(f.size / 1024).toFixed(1)} KB</span>
       <button class="iconbtn" aria-label="Remove" onClick=${() => setFiles(files.filter((_, j) => j !== i))}><${Icon} name="x" size="14" /></button></div>`)}</div>`}
     <div class="small muted">Next you can check how each file and column is matched. Nothing is imported if any row has an error — download the log from Events → Jobs.</div>`

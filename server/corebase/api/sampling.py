@@ -12,7 +12,7 @@ from flask import Blueprint, Response, g, jsonify, request
 from ..db import dumps, loads, new_id, now
 from ..domain import qaqc
 from ..errors import ApiError
-from ..jobs import read_csv, store_file
+from ..jobs import read_csv, store_file, xlsx_sheets
 from ..security import admin_required, login_required, require_hole, require_project
 from ..services import activity_bundle, emit, rows_for, user_name
 from .projects import page_args
@@ -525,9 +525,16 @@ def import_certificate(did):
         raise ApiError(409, "NOT_DISPATCHED", "Dispatch the samples before importing a certificate.")
     f = request.files.get("file")
     if not f:
-        raise ApiError(422, "INVALID", "Choose a certificate .csv file.")
+        raise ApiError(422, "INVALID", "Choose a certificate .csv or .xlsx file.")
     data = f.read()
-    rows = read_csv(data)
+    if (f.filename or "").lower().endswith(".xlsx"):
+        try:
+            sheets = xlsx_sheets(data)
+        except ValueError as e:
+            raise ApiError(422, "INVALID", f"{f.filename}: {e}.") from None
+        rows = sheets[0][1] if sheets else []
+    else:
+        rows = read_csv(data)
     if len(rows) < 2:
         raise ApiError(422, "INVALID", "The certificate has no result rows.")
     head = [h.strip() for h in rows[0]]

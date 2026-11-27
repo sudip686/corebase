@@ -7,7 +7,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from ..db import dumps, loads, new_id, now
 from ..errors import ApiError
-from ..jobs import COORD_DEFS, job_name, plan_file, read_csv, store_file
+from ..jobs import COORD_DEFS, expand_upload, job_name, plan_file, read_csv, store_file
 from ..services import activity_bundle
 from ..security import login_required, require_hole, require_project
 from .projects import page_args
@@ -50,16 +50,10 @@ def create_import(pid: str):
         raise ApiError(422, "INVALID", "Choose an activity of this project.")
     files = request.files.getlist("files")
     if not files:
-        raise ApiError(422, "INVALID", "Choose at least one .csv file.")
+        raise ApiError(422, "INVALID", "Choose at least one .csv or .xlsx file.")
     ids = []
-    limit = current_app.config["MAX_UPLOAD_MB"] * 1024 * 1024
-    for f in files:
-        if not (f.filename or "").lower().endswith(".csv"):
-            raise ApiError(422, "INVALID", f"{f.filename} is not a .csv file.")
-        data = f.read()
-        if len(data) > limit:
-            raise ApiError(413, "TOO_LARGE", f"{f.filename} is too large.")
-        ids.append(store_file(g.db, f.filename, data, "text/csv", g.user["id"]))
+    for name, data in _expanded(files):
+        ids.append(store_file(g.db, name, data, "text/csv", g.user["id"]))
     try:
         mapping = json.loads(request.form.get("mapping") or "{}")
     except ValueError:
@@ -70,6 +64,28 @@ def create_import(pid: str):
     j = _new_job("import", project, {"activityId": activity_id, "fileIds": ids, "mapping": mapping,
                                      "existing": existing}, key)
     return jsonify(job_dict(j)), 202
+
+
+def _expanded(files) -> list[tuple[str, bytes]]:
+    """Uploaded .csv / .xlsx files → [(name, csv bytes)], one entry per worksheet; names must be unique."""
+    limit = current_app.config["MAX_UPLOAD_MB"] * 1024 * 1024
+    out: list[tuple[str, bytes]] = []
+    for f in files:
+        name = f.filename or ""
+        if not name.lower().endswith((".csv", ".xlsx")):
+            raise ApiError(422, "INVALID", f"{name} is not a .csv or .xlsx file.")
+        data = f.read()
+        if len(data) > limit:
+            raise ApiError(413, "TOO_LARGE", f"{name} is too large.")
+        try:
+            out += expand_upload(name, data)
+        except ValueError as e:
+            raise ApiError(422, "INVALID", f"{name}: {e}.") from None
+    names = [n for n, _ in out]
+    dup = next((n for n in names if names.count(n) > 1), None)
+    if dup:
+        raise ApiError(422, "INVALID", f"Two uploads produce the same file name {dup}. Rename one and try again.")
+    return out
 
 
 @bp.post("/projects/<pid>/imports/preview")
@@ -91,15 +107,15 @@ def preview_import(pid: str):
                  "fields": [{"id": c["id"], "name": c["name"], "type": c["type"], "required": c.get("required", False)}
                             for c in t["columns"]]} for t in b["tables"]]
     files = []
-    for f in request.files.getlist("files"):
-        rows = read_csv(f.read())
+    for fname, data in _expanded(request.files.getlist("files")):
+        rows = read_csv(data)
         if not rows:
-            files.append({"name": f.filename, "columns": [], "sample": [], "rowCount": 0, "error": "File is empty"})
+            files.append({"name": fname, "columns": [], "sample": [], "rowCount": 0, "error": "File is empty"})
             continue
         head = [h.strip() for h in rows[0]]
         plan = plan_file(head, {}, b["header"]["fields"], b["tables"])
         col = lambda i: head[i] if i is not None else ""  # noqa: E731
-        files.append({"name": f.filename, "columns": head, "sample": rows[1:4], "rowCount": max(0, len(rows) - 1),
+        files.append({"name": fname, "columns": head, "sample": rows[1:4], "rowCount": max(0, len(rows) - 1),
                       "error": plan["error"][1] if plan["error"] else None,
                       "mapping": {"target": plan["target"], "holeColumn": col(plan["hole_idx"]),
                                   "fromColumn": col(plan["from_idx"]), "toColumn": col(plan["to_idx"]),

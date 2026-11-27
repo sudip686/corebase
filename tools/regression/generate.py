@@ -46,8 +46,9 @@ def to_csv(rows: list[list]) -> str:
     return buf.getvalue()
 
 
-def generate() -> dict:
-    rnd = random.Random(SEED)
+def generate(holes: int = HOLES, seed: int = SEED, prefix: str = "RG", sample_prefix: str = "SMP",
+             start: date = date(2026, 2, 2)) -> dict:
+    rnd = random.Random(seed)
     collars = [["HoleID", "Prospect_Name", "Hole type", "Planned depth", "Actual Depth", "Bore Hole Dip",
                 "Bore Hole Azimuth", "Start Date", "Completion Date", "Litho Logged By"]]
     coords = [["HoleID", "Easting", "Northing", "Elevation", "Grid"]]
@@ -55,15 +56,14 @@ def generate() -> dict:
     samples = [["HoleID", "From", "To", "Sample Number", "Sample Type", "CRM Code", "Parent Sample", "Sample Weight", "Bag Number"]]
     survey = [["HoleID", "Depth", "Dip", "Azimuth", "Survey Method"]]
     cert = [["SAMPLE", "Au_ppm", "Cu_ppm"]]
-    exp = {"holes": HOLES, "holeNumbers": [], "rows": {"litho": 0, "samples": 0, "survey": 0},
+    exp = {"holes": holes, "holeNumbers": [], "rows": {"litho": 0, "samples": 0, "survey": 0},
            "lithoMetres": {}, "lithoOver20": 0, "samplesByType": {"ORIG": 0, "STD": 0, "BLK": 0, "FDUP": 0},
            "auStatus": {"STD": {"passed": 0, "failed": 0}, "BLK": {"passed": 0, "failed": 0}},
            "prospects": {}, "sample": {}}
-    start = date(2026, 2, 2)
     sample_no = 0
     std_i = 0
-    for i in range(1, HOLES + 1):
-        hole = f"RG-{i:03d}"
+    for i in range(1, holes + 1):
+        hole = f"{prefix}-{i:03d}"
         exp["holeNumbers"].append(hole)
         prospect = PROSPECTS[(i - 1) % len(PROSPECTS)]
         exp["prospects"][prospect] = exp["prospects"].get(prospect, 0) + 1
@@ -106,7 +106,7 @@ def generate() -> dict:
         cur = win
         for k in range(rnd.randrange(8, 15)):
             sample_no += 1
-            sid = f"SMP{sample_no:06d}"
+            sid = f"{sample_prefix}{sample_no:06d}"
             samples.append([hole, fmt(cur), fmt(cur + 1), sid, "ORIG", "", "", fmt(d(rnd.randrange(25, 45)) / 10), f"B{sample_no:06d}"])
             au = d(rnd.randrange(5, 4000)) / 1000
             cert.append([sid, fmt(au), str(rnd.randrange(20, 900))])
@@ -115,7 +115,7 @@ def generate() -> dict:
             cur += 1
             if k == 3:   # standard
                 sample_no += 1
-                sid = f"SMP{sample_no:06d}"
+                sid = f"{sample_prefix}{sample_no:06d}"
                 fail = std_i % 4 == 3
                 val = STD_FAIL if fail else STD_PASS[std_i % len(STD_PASS)]
                 std_i += 1
@@ -126,7 +126,7 @@ def generate() -> dict:
                 cur += d("0.05")
             if k == 6:   # blank
                 sample_no += 1
-                sid = f"SMP{sample_no:06d}"
+                sid = f"{sample_prefix}{sample_no:06d}"
                 fail = i == 13
                 samples.append([hole, fmt(cur), fmt(cur + d("0.05")), sid, "BLK", "BLANK-1", "", "0.1", f"B{sample_no:06d}"])
                 cert.append([sid, BLANK_FAIL if fail else BLANK_PASS, "2"])
@@ -135,7 +135,7 @@ def generate() -> dict:
                 cur += d("0.05")
             if k == 1:   # field duplicate of the previous original, within 10 %
                 sample_no += 1
-                sid = f"SMP{sample_no:06d}"
+                sid = f"{sample_prefix}{sample_no:06d}"
                 samples.append([hole, fmt(cur), fmt(cur + d("0.05")), sid, "FDUP", "", parent, "3", f"B{sample_no:06d}"])
                 cert.append([sid, fmt((parent_au * d("1.05")).quantize(d("0.001"))), "300"])
                 exp["samplesByType"]["FDUP"] += 1
@@ -152,23 +152,76 @@ def generate() -> dict:
             sa = (sa + d(rnd.randrange(-10, 20)) / 10) % 360
 
     # a deliberately broken file: bad code, overlap, To < From, unknown hole is fine (it creates one)
-    bad = [["HoleID", "From", "To", "Lithology"], ["RG-BAD", "0", "5", "XYZ"], ["RG-BAD", "4", "9", "BAS"],
-           ["RG-BAD", "12", "10", "GRN"]]
+    bad = [["HoleID", "From", "To", "Lithology"], [f"{prefix}-BAD", "0", "5", "XYZ"], [f"{prefix}-BAD", "4", "9", "BAS"],
+           [f"{prefix}-BAD", "12", "10", "GRN"]]
     exp["certificateRows"] = len(cert) - 1
     files = {"collars.csv": collars, "coordinates.csv": coords, "lithology.csv": litho,
              "samples.csv": samples, "survey.csv": survey, "certificate.csv": cert, "bad_lithology.csv": bad}
-    return {"files": {k: to_csv(v) for k, v in files.items()}, "expected": exp}
+    return {"files": {k: to_csv(v) for k, v in files.items()}, "rows": files, "expected": exp}
+
+
+SHEETS = {"collars.csv": "Collars", "coordinates.csv": "Coordinates", "lithology.csv": "Lithology",
+          "samples.csv": "Samples", "survey.csv": "Survey"}
+
+
+def _typed(v: str):
+    """Text from the generator → the value a geologist's spreadsheet would hold (numbers, dates)."""
+    if v == "":
+        return None
+    try:
+        return date.fromisoformat(v) if len(v) == 10 and v[4] == "-" and v[7] == "-" else v
+    except ValueError:
+        pass
+    try:
+        f = float(v)
+        return int(f) if f.is_integer() and "." not in v else f
+    except ValueError:
+        return v
+
+
+def write_xlsx(rows_by_sheet: dict[str, list[list[str]]], path: Path) -> None:
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    wb = Workbook()
+    wb.remove(wb.active)
+    for title, rows in rows_by_sheet.items():
+        ws = wb.create_sheet(title)
+        for r, row in enumerate(rows):
+            ws.append(row if r == 0 else [_typed(v) for v in row])
+        for c in ws[1]:
+            c.font = Font(bold=True)
+        for col in ws.iter_cols(min_row=2):
+            for c in col:
+                if isinstance(c.value, date):
+                    c.number_format = "yyyy-mm-dd"
+        ws.freeze_panes = "A2"
+        for i, h in enumerate(rows[0], 1):
+            ws.column_dimensions[ws.cell(1, i).column_letter].width = max(10, len(h) + 2)
+    wb.save(path)
 
 
 def main() -> None:
-    out = generate()
-    OUT.mkdir(exist_ok=True)
+    import argparse
+    ap = argparse.ArgumentParser(description="Generate drill-hole test data")
+    ap.add_argument("--holes", type=int, default=HOLES)
+    ap.add_argument("--seed", type=int, default=SEED)
+    ap.add_argument("--prefix", default="RG", help="hole number prefix, e.g. KX → KX-001")
+    ap.add_argument("--sample-prefix", default="SMP")
+    ap.add_argument("--xlsx", metavar="NAME", help="also write NAME drillholes.xlsx (5 sheets) and NAME lab certificate.xlsx")
+    ap.add_argument("--out", type=Path, default=OUT)
+    a = ap.parse_args()
+    out = generate(a.holes, a.seed, a.prefix, a.sample_prefix)
+    a.out.mkdir(parents=True, exist_ok=True)
     for name, body in out["files"].items():
-        (OUT / name).write_text(body, encoding="utf-8", newline="")
-    (OUT / "expected.json").write_text(json.dumps(out["expected"], indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        (a.out / name).write_text(body, encoding="utf-8", newline="")
+    (a.out / "expected.json").write_text(json.dumps(out["expected"], indent=2, sort_keys=True) + "\n", encoding="utf-8")
     e = out["expected"]
-    print(f"Wrote {OUT}: {e['holes']} holes, {e['rows']['litho']} lithology, {e['rows']['samples']} samples, "
+    print(f"Wrote {a.out}: {e['holes']} holes, {e['rows']['litho']} lithology, {e['rows']['samples']} samples, "
           f"{e['rows']['survey']} survey rows, {e['certificateRows']} certificate rows")
+    if a.xlsx:
+        write_xlsx({SHEETS[k]: out["rows"][k] for k in SHEETS}, a.out / f"{a.xlsx} drillholes.xlsx")
+        write_xlsx({"Results": out["rows"]["certificate.csv"]}, a.out / f"{a.xlsx} lab certificate.xlsx")
+        print(f"Wrote {a.xlsx} drillholes.xlsx and {a.xlsx} lab certificate.xlsx")
 
 
 if __name__ == "__main__":

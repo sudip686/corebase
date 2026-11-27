@@ -383,6 +383,27 @@ def c_roundtrip():
     ctx.project2 = p2
 
 
+@check("Excel workbook (.xlsx, one sheet per table) imports the same data as CSV")
+def c_xlsx():
+    sys.path.insert(0, str(HERE))
+    import generate
+    book = Path(tempfile.mkdtemp()) / "Regression workbook.xlsx"
+    generate.write_xlsx({generate.SHEETS[k]: csv_rows(read_data(k)) for k in generate.SHEETS}, book)
+    p = ok(api.post("/api/projects", {"name": ctx.project["name"] + " xlsx"}), 201).json
+    ok(api.post(f"/api/projects/{p['id']}/activities", {"activityId": ctx.aid}))
+    pv = ok(api.post(f"/api/projects/{p['id']}/imports/preview", files=[("files", book.name, book.read_bytes())], form={"activityId": ctx.aid})).json
+    eq(len(pv["files"]), 5, "sheets seen as files")
+    j = wait_job(ok(api.post(f"/api/projects/{p['id']}/imports", files=[("files", book.name, book.read_bytes())],
+                             form={"activityId": ctx.aid}), 202).json["id"])
+    assert j["status"] == "succeeded", f"xlsx import failed: {j.get('summary')}"
+    holes = ok(api.get(f"/api/projects/{p['id']}/holes?size=100")).json["items"]
+    eq(len(holes), 50, "holes from xlsx")
+    j2 = wait_job(ok(api.post(f"/api/projects/{p['id']}/exports", {"holeIds": [h["id"] for h in holes]}), 202).json["id"])
+    z = zipfile.ZipFile(io.BytesIO(ok(api.get(f"/api/files/{j2['outputFileId']}")).body))
+    lith = csv_rows(z.read(next(n for n in z.namelist() if "Lithostructural" in n)))[1:]
+    eq(sorted(tuple(r[:7]) for r in lith), sorted(tuple(r) for r in csv_rows(read_data("lithology.csv"))[1:]), "xlsx lithology values")
+
+
 @check("Sample dispatch: create, dispatch, lab certificate, QAQC, release")
 def c_dispatch():
     pid = ctx.project["id"]
