@@ -94,7 +94,10 @@ class H(BaseHTTPRequestHandler):
             msg = {"role": "assistant", "content": "ready"}
         else:
             name, args = plan(last_user)
-            if os.environ.get("FAKE_LLM_TEXT_CALLS"):
+            if os.environ.get("FAKE_LLM_XML_CALLS"):
+                params = "".join(f"<parameter={k}>\n{json.dumps(v) if not isinstance(v, str) else v}\n</parameter>\n" for k, v in args.items())
+                msg = {"role": "assistant", "content": f"<tool_call>\n<function={name}>\n{params}</function>\n</tool_call>"}
+            elif os.environ.get("FAKE_LLM_TEXT_CALLS"):
                 msg = {"role": "assistant", "content": f'<tool_call>\n{json.dumps({"name": name, "arguments": args})}\n</tool_call>'}
             else:
                 msg = {"role": "assistant", "content": "", "tool_calls": [

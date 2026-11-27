@@ -19,7 +19,7 @@ from .errors import ApiError
 from .services import computed_header, visible_bundle
 
 MAX_ROUNDS = 6
-MAX_TOOL_CHARS = 3000
+MAX_TOOL_CHARS = 6000
 LLM_TIMEOUT = 180
 
 SYSTEM = """You are CoreBase Assistant, helping geologists query their drill-hole database.
@@ -117,6 +117,18 @@ def chat(cfg: dict, messages: list, tools: list | None) -> dict:
 
 
 _TEXT_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
+# Qwen3-Coder / Qwen3.x XML style: <tool_call><function=name><parameter=k>v</parameter>...</function></tool_call>
+_XML_CALL = re.compile(r"<tool_call>\s*<function=([\w.-]+)>(.*?)</function>\s*</tool_call>", re.S)
+_XML_PARAM = re.compile(r"<parameter=([\w.-]+)>\s*(.*?)\s*</parameter>", re.S)
+_ANY_CALL = re.compile(r"<tool_call>.*?(</tool_call>|$)", re.S)
+
+
+def _xml_value(v: str):
+    v = v.strip()
+    try:
+        return json.loads(v)
+    except (json.JSONDecodeError, ValueError):
+        return v
 
 
 def tool_calls_of(msg: dict) -> list[dict]:
@@ -130,19 +142,24 @@ def tool_calls_of(msg: dict) -> list[dict]:
         except json.JSONDecodeError:
             args = {"_invalid": args}
         calls.append({"id": c.get("id") or f"call_{i}", "name": fn.get("name", ""), "args": args or {}})
+    content = msg.get("content") or ""
     if not calls:
-        for i, m in enumerate(_TEXT_CALL.finditer(msg.get("content") or "")):
+        for i, m in enumerate(_TEXT_CALL.finditer(content)):
             try:
                 d = json.loads(m.group(1))
                 calls.append({"id": f"text_{i}", "name": d.get("name", ""), "args": d.get("arguments") or {}})
             except json.JSONDecodeError:
                 continue
-    return calls
+    if not calls:
+        for i, m in enumerate(_XML_CALL.finditer(content)):
+            calls.append({"id": f"xml_{i}", "name": m.group(1),
+                          "args": {k: _xml_value(v) for k, v in _XML_PARAM.findall(m.group(2))}})
+    return calls[:8]
 
 
 def clean_answer(text: str) -> str:
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
-    return _TEXT_CALL.sub("", text).strip()
+    return _ANY_CALL.sub("", text).strip()
 
 
 # ---------------------------------------------------------------- helpers for tools
@@ -323,17 +340,22 @@ def t_qaqc_summary(project=None, dispatch=None, **_):
                         "WHERE r.dispatch_id = ? AND r.is_current = 1", [d["id"]])
         counts: dict = {}
         failed = []
+        holes: dict = {}
         for r in rows:
             k = f"{r['sample_type']} {an.get(r['analyte_id'], '?')}"
             counts.setdefault(k, {})
             counts[k][r["status"]] = counts[k].get(r["status"], 0) + 1
             if r["status"] in ("failed", "warning"):
-                failed.append({"sample": r["sample_id"], "hole": r["hole_number"], "type": r["sample_type"], "crm": r["crm_code"] or "",
-                               "analyte": an.get(r["analyte_id"]), "value": r["value"], "status": r["status"],
-                               "held": not r["released"]})
+                failed.append([r["hole_number"], r["sample_id"], k, r["crm_code"] or "", r["value"], r["status"]])
+                if r["status"] == "failed":
+                    holes[r["hole_number"]] = holes.get(r["hole_number"], 0) + 1
+        failed.sort(key=lambda x: (x[5] != "failed", x[0] or "", x[1]))
         n = g.db.one("SELECT COUNT(*) AS n FROM dispatch_samples WHERE dispatch_id = ?", [d["id"]])["n"]
         out.append({"dispatch": d["number"], "status": d["status"], "laboratory": d["laboratory"], "samples": n,
-                    "result_counts": counts, "failed_or_warning": failed[:25], "failed_or_warning_total": len(failed)})
+                    "result_counts_by_type_and_analyte": counts,
+                    "holes_with_failed_qc": dict(sorted(holes.items(), key=lambda kv: kv[0] or "")),
+                    "failed_or_warning_columns": ["hole", "sample", "type analyte", "crm", "value", "status"],
+                    "failed_or_warning": failed[:40], "failed_or_warning_total": len(failed)})
     undispatched = None
     try:
         from .api.sampling import dispatched_ids, project_samples
@@ -427,8 +449,12 @@ def ask(question: str, history: list | None = None) -> dict:
     specs = tool_specs()
     answer = ""
     for rnd in range(MAX_ROUNDS + 1):
-        msg = chat(cfg, msgs, specs if rnd < MAX_ROUNDS else None)
-        calls = tool_calls_of(msg)
+        last = rnd == MAX_ROUNDS
+        if last:
+            msgs.append({"role": "user", "content": "Stop calling tools. Answer my question now, using only the tool "
+                                                    "results above. Say what is missing if they are not enough."})
+        msg = chat(cfg, msgs, None if last else specs)
+        calls = [] if last else tool_calls_of(msg)
         if not calls:
             answer = clean_answer(msg.get("content") or "")
             break

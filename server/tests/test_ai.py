@@ -107,10 +107,12 @@ def test_ask_disabled_and_offline(api):
     assert api.post("/api/ai/ask", {"question": ""}).status_code == 422
 
 
-@pytest.mark.parametrize("text_calls", [False, True])
-def test_ask_loop_with_fake_model(loaded, api, llm, monkeypatch, text_calls):
-    if text_calls:
+@pytest.mark.parametrize("style", ["native", "json_text", "xml_text"])
+def test_ask_loop_with_fake_model(loaded, api, llm, monkeypatch, style):
+    if style == "json_text":
         monkeypatch.setenv("FAKE_LLM_TEXT_CALLS", "1")
+    if style == "xml_text":
+        monkeypatch.setenv("FAKE_LLM_XML_CALLS", "1")
     monkeypatch.setattr(fake_llm, "KEY", "tok-123")
     api.put("/api/ai/config", {"enabled": True, "url": llm + "/v1", "key": "tok-123", "model": "fake-qwen"})
     st = api.get("/api/ai/status?fresh=1").json
@@ -128,3 +130,28 @@ def test_ask_loop_with_fake_model(loaded, api, llm, monkeypatch, text_calls):
     r = api.post("/api/ai/ask", {"question": "Tell me about hole RG-012", "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]})
     assert "RG-012 is new / active" in r.json["answer"]
     assert api.get("/api/ai/status").json["online"] is True
+
+
+def test_parsers_and_final_round():
+    from corebase import ai
+    m = {"content": "<tool_call>\n<function=assay_results>\n<parameter=analyte>\nAu\n</parameter>\n<parameter=limit>\n5\n</parameter>\n</function>\n</tool_call>"}
+    c = ai.tool_calls_of(m)
+    assert c == [{"id": "xml_0", "name": "assay_results", "args": {"analyte": "Au", "limit": 5}}]
+    assert ai.clean_answer("Done.<tool_call>\n<function=x>\n</function>\n</tool_call> <tool_call>{\"name\":1") == "Done."
+
+
+def test_qaqc_summary_lists_affected_holes(loaded, api, app):
+    cfg = api.get("/api/sampling/config").json
+    wf = cfg["workflows"][0]
+    holes = api.get(f"/api/projects/{loaded['id']}/holes?size=100").json["items"]
+    for h in holes:
+        api.post(f"/api/holes/{h['id']}/status", {"status": "in_progress"})
+    d = api.post(f"/api/projects/{loaded['id']}/dispatches", {"workflowId": wf["id"], "laboratory": "Lab", "holeIds": [h["id"] for h in holes]}).json
+    vals = {f["id"]: {"Client Contact": "x", "Priority": "STD"}[f["name"]] for f in wf["header"]["fields"] if f["name"] in ("Client Contact", "Priority")}
+    api.patch(f"/api/dispatches/{d['id']}/header", {"values": vals})
+    api.post(f"/api/dispatches/{d['id']}/dispatch")
+    import io
+    api.post(f"/api/dispatches/{d['id']}/certificates", data={"file": (io.BytesIO((DATA / "certificate.csv").read_bytes()), "c.csv")}, content_type="multipart/form-data")
+    q = tool(api, "qaqc_summary", project="Regression")["dispatches"][0]
+    assert sum(q["holes_with_failed_qc"].values()) == EXP["auStatus"]["STD"]["failed"] + EXP["auStatus"]["BLK"]["failed"]
+    assert len(json.dumps(q)) < 6000
