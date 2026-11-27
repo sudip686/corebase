@@ -9,8 +9,10 @@ from pathlib import Path
 COREBASE_URL = "https://corebase-u1qn.onrender.com"
 MODEL_ALIAS = "personal-qwen"
 work = Path("/kaggle/temp/personal-qwen-huihui")
-server_bin = work / "llama.cpp" / "build" / "bin" / "llama-server"
-gguf = next(work.joinpath("weights").rglob("*.gguf"))
+# reuse what the setup cell left behind (prebuilt release or source build)
+server_bin = Path(globals().get("server") or next(p for p in work.rglob("llama-server") if p.is_file()))
+gguf = Path(globals().get("model") or next(work.joinpath("weights").rglob("*.gguf")))
+env = globals().get("environment") or os.environ.copy()
 api_key_file = work / "api_key"
 api_key = api_key_file.read_text().strip() if api_key_file.exists() else secrets.token_urlsafe(24)
 api_key_file.write_text(api_key)
@@ -24,7 +26,7 @@ for ctx in (16384, 12288, 8192):
     llama_process = subprocess.Popen([str(server_bin), "-m", str(gguf), "--alias", MODEL_ALIAS, "--host", "127.0.0.1", "--port", "8080",
                                       "-ngl", "99", "--split-mode", "layer", "--tensor-split", "1,1", "-c", str(ctx), "-np", "1",
                                       "--jinja", "-fa", "on", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0", "--api-key", api_key],
-                                     stdout=log, stderr=subprocess.STDOUT)
+                                     stdout=log, stderr=subprocess.STDOUT, env=env)
     for _ in range(240):
         if llama_process.poll() is not None:
             break
