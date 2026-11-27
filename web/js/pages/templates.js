@@ -1,7 +1,9 @@
 // SCR-30/31 Export Templates: collection + two-step editor (Name Your / Configure Your Export Template).
 import { html, useState, useEffect, api, useLoad, Loading, ErrorBox, Icon, Pager, Search, PageHead, Empty, Menu, Modal, Field, Panel, Section,
   TypedDelete, fmtDate, navigate, toast, toastError, useSort, sortBy } from "../lib.js";
-import { DATE_FORMATS, datePreview } from "./drillholes.js";
+import { DATE_FORMATS, QUOTING, ENCODINGS, datePreview, DestinationPicker, GridSelect } from "./drillholes.js";
+
+const allCols = (f) => f.allColumns !== false && !(f.columns || []).length;
 
 function NewTemplate({ onClose }) {
   const projects = useLoad(() => api.get("/projects?size=100"), []);
@@ -59,7 +61,7 @@ function Editor({ id }) {
   const dirty = JSON.stringify(d) !== JSON.stringify(ld.data);
   const save = async () => { setSaving(true); try { await api.put(`/export-templates/${id}`, d); toast("Export template saved"); ld.reload(); } catch (e) { toastError(e); } finally { setSaving(false); } };
   const addSource = (src, name) => set({ files: [...d.files, { name, source: src, columns: [] }] });
-  const moveCol = (i, c, dir) => { const cols = [...(d.files[i].columns.length ? d.files[i].columns : defsFor(d.files[i].source).map((x) => x.id))]; const k = cols.indexOf(c), j = k + dir; if (j < 0 || j >= cols.length) return; [cols[k], cols[j]] = [cols[j], cols[k]]; setFile(i, { columns: cols }); };
+  const moveCol = (i, c, dir) => { const cols = [...(allCols(d.files[i]) ? defsFor(d.files[i].source).map((x) => x.id) : d.files[i].columns)]; const k = cols.indexOf(c), j = k + dir; if (j < 0 || j >= cols.length) return; [cols[k], cols[j]] = [cols[j], cols[k]]; setFile(i, { columns: cols, allColumns: false }); };
   return html`<div class="page-body">
     <${PageHead} crumbs=${[{ label: "Export", href: "/data/export-templates" }, { label: "Export Templates", href: "/data/export-templates" }, { label: d.name }]} title=${d.name}
       right=${html`<div class="row" style="margin-left:auto"><button class="btn primary" disabled=${!dirty || saving || !d.canEdit || !d.name.trim()} onClick=${save}>${saving ? "Saving…" : "Save"}</button></div>`} />
@@ -72,13 +74,15 @@ function Editor({ id }) {
       <${Field} label="Code"><input value=${d.code} onInput=${(e) => set({ code: e.target.value })} /></${Field}>
       <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(e) => set({ description: e.target.value })} /></${Field}>
       <label class="check"><input type="checkbox" checked=${d.shared} onChange=${(e) => set({ shared: e.target.checked })} />Make shared template</label>
-      <${Field} label="Destination" required><div><span class="badge" style="background:var(--c-primary)">CSV Files</span></div></${Field}>
-      <${Field} label="File encoding"><select disabled><option>UTF-8</option></select></${Field}>
-      <${Field} label="CSV quoting"><select value=${d.quoting} onChange=${(e) => set({ quoting: e.target.value })}><option value="minimal">Only when needed</option><option value="all">All values</option></select></${Field}>
+      <${Field} label="Destination" required><${DestinationPicker} value=${d.destinations || ["csv"]} onChange=${(v) => set({ destinations: v })} /></${Field}>
+      <${Field} label="File encoding"><select value=${d.encoding || "utf-8"} onChange=${(e) => set({ encoding: e.target.value })}>${Object.entries(ENCODINGS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></${Field}>
+      <${Field} label="CSV quoting"><select value=${d.quoting} onChange=${(e) => set({ quoting: e.target.value })}>${Object.entries(QUOTING).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></${Field}>
+      <${Field} label="Grid" required><${GridSelect} value=${d.grid || "default"} onChange=${(v) => set({ grid: v })} /></${Field}>
       <${Field} label="Date Format"><select value=${d.dateFormat} onChange=${(e) => set({ dateFormat: e.target.value })}>${Object.entries(DATE_FORMATS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select>
         <span class="small muted">Please specify the format that dates are stored in the CSV files. Preview: ${datePreview(d.dateFormat)}</span></${Field}>
       <div class="section-title">Export Options</div>
       <label class="check"><input type="checkbox" checked=${d.includeFiles} onChange=${(e) => set({ includeFiles: e.target.checked })} />Include files</label>
+      <label class="check"><input type="checkbox" checked=${d.includeMetadata} onChange=${(e) => set({ includeMetadata: e.target.checked })} />Include metadata</label>
     </div></div>
     <div class="card"><div class="card-body">
       <div class="row"><${Menu} left items=${[{ label: "Header", onClick: () => addSource("header", "Header") }, { label: "Coordinates", onClick: () => addSource("coordinates", "Coordinates") }, ...tables.map((t) => ({ label: t.name, onClick: () => addSource(t.id, t.name) }))]}
@@ -86,15 +90,20 @@ function Editor({ id }) {
         ${sources.loading && html`<span class="small muted">Loading tables…</span>`}
         ${!sources.loading && !bundles.length && html`<span class="small muted">This project has no activities yet.</span>`}</div>
       ${!d.files.length && html`<div class="muted small">No files yet — the default export (all tables, all columns) is used until you select tables.</div>`}
-      ${d.files.map((f, i) => { const defs = defsFor(f.source); const cols = f.columns.length ? f.columns : defs.map((x) => x.id);
+      ${d.files.map((f, i) => { const defs = defsFor(f.source); const cols = allCols(f) ? defs.map((x) => x.id) : f.columns; const lab = f.labels || {};
+        const relabel = (k, v) => setFile(i, { labels: { ...lab, [k]: v } });
+        const keys = [["hole", "Hole Number"], ...(f.source === "coordinates" ? [["grid", "Grid"], ["x", "Easting"], ["y", "Northing"], ["z", "Elevation"]] :
+          tables.find((t) => t.id === f.source)?.rule_type === "interval" ? [["from", "From"], ["to", "To"]] : tables.find((t) => t.id === f.source)?.rule_type === "depth" ? [["depth", "Depth"]] : [])];
         return html`<div class="section-block"><div class="row"><${Icon} name="file" /><input aria-label="File name" value=${f.name} onInput=${(e) => setFile(i, { name: e.target.value })} />
           <span class="badge special">${typeBadge(f.source, tables)}</span><span class="spacer"></span>
           <${Menu} items=${[{ label: "Remove file", icon: "trash", onClick: () => set({ files: d.files.filter((_, j) => j !== i) }) }]} /></div>
-          <div class="small muted" style="margin:6px 0">Hole Number${f.source === "coordinates" ? ", Grid, Easting, Northing, Elevation" : f.source === "header" ? ", Status, State" : tables.find((t) => t.id === f.source)?.rule_type === "interval" ? ", From, To" : ""} are always included.</div>
+          ${keys.map(([k, n]) => html`<div class="row small" key=${k}><span class="muted" style="width:76px">${n}</span>
+            <input aria-label=${`Label for ${n}`} placeholder=${n} value=${lab[k] || ""} onInput=${(e) => relabel(k, e.target.value)} /></div>`)}
           ${cols.map((c) => { const def = defs.find((x) => x.id === c); return def && html`<div class="row small"><button class="iconbtn" aria-label="Move up" onClick=${() => moveCol(i, c, -1)}>▲</button><button class="iconbtn" aria-label="Move down" onClick=${() => moveCol(i, c, 1)}>▼</button>
-            <span class="muted" style="width:32px">${def.type === "numeric" ? "123" : def.type === "list" ? "≣" : "ABC"}</span>${def.name}<span class="spacer"></span>
-            <button class="iconbtn" aria-label="Remove column" onClick=${() => setFile(i, { columns: cols.filter((x) => x !== c) })}><${Icon} name="x" size="14" /></button></div>`; })}
-          <${Menu} left items=${defs.filter((x) => !cols.includes(x.id)).map((x) => ({ label: x.name, onClick: () => setFile(i, { columns: [...cols, x.id] }) }))}
+            <span class="muted" style="width:32px">${def.type === "numeric" ? "123" : def.type === "list" ? "≣" : "ABC"}</span>
+            <input aria-label=${`Label for ${def.name}`} placeholder=${def.name} value=${lab[c] || ""} onInput=${(e) => relabel(c, e.target.value)} /><span class="spacer"></span>
+            <button class="iconbtn" aria-label="Remove column" onClick=${() => setFile(i, { columns: cols.filter((x) => x !== c), allColumns: false })}><${Icon} name="x" size="14" /></button></div>`; })}
+          <${Menu} left items=${defs.filter((x) => !cols.includes(x.id)).map((x) => ({ label: x.name, onClick: () => setFile(i, { columns: [...cols, x.id], allColumns: false }) }))}
             trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Select Columns</button>`} /></div>`; })}
     </div></div></div></div>`;
 }

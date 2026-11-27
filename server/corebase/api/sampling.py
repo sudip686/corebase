@@ -517,6 +517,12 @@ def _status_for(sample, analyte, value, crms_by_code, values_by_sample):
     return "imported", ""
 
 
+CERT_INFO_COLUMNS = {"date", "batch", "batchno", "lab", "laboratory", "method", "unit", "units", "comment", "comments",
+                     "notes", "note", "type", "sampletype", "qc", "qctype", "from", "to", "hole", "holeid", "holenumber",
+                     "received", "datereceived", "reported", "datereported", "certificate", "certificateno", "jobno",
+                     "job", "weight", "wt", "wtkg", "recwt", "status", "description", "project", "client", "order"}
+
+
 @bp.post("/dispatches/<did>/certificates")
 @login_required
 def import_certificate(did):
@@ -552,6 +558,11 @@ def import_certificate(did):
     if not amap:
         raise ApiError(422, "INVALID", "No analyte columns of this workflow were found (expected e.g. "
                        + ", ".join(a["code"] for a in analytes) + ").")
+    # BR-QC-05 / AT-QC-02: every result column must be in the workflow; information columns are allowed
+    unknown_cols = [head[i] for i, k in enumerate(keys) if k and i != sidx and i not in amap and k not in CERT_INFO_COLUMNS]
+    if unknown_cols:
+        raise ApiError(422, "UNKNOWN_COLUMNS", "Unknown result column(s) not in the workflow: " + ", ".join(unknown_cols) + ".",
+                       extra={"columns": unknown_cols})
     samples = {s["sample_id"]: s for s in g.db.all("SELECT * FROM dispatch_samples WHERE dispatch_id = ?", [did])}
     unknown = []
     parsed = []
@@ -596,16 +607,29 @@ def change_status(did):
     if status not in qaqc.STATUSES:
         raise ApiError(422, "INVALID", "Unknown status.")
     reason = str(body.get("reason") or "").strip()
-    if status == "accepted_with_failure" and not reason:
-        raise ApiError(422, "INVALID", "Give a reason for accepting a failed result.")
-    n = 0
+    if not reason:  # BR-QC-04: every manual status change needs a reason and is audited
+        raise ApiError(422, "REASON_REQUIRED", "Give a reason for changing the status.")
+    n, t = 0, now()
     for rid in body.get("resultIds") or []:
         r = g.db.one("SELECT * FROM results WHERE id = ? AND dispatch_id = ?", [rid, did])
         if r:
-            g.db.execute("UPDATE results SET status = ?, reason = ? WHERE id = ?", [status, reason or r["reason"], rid])
+            g.db.execute("UPDATE results SET status = ?, reason = ? WHERE id = ?", [status, reason, rid])
+            g.db.insert("result_status_history", {"id": new_id(), "result_id": rid, "dispatch_id": did,
+                                                  "old_status": r["status"], "new_status": status, "reason": reason,
+                                                  "changed_by": g.user["id"], "changed_at": t})
             n += 1
     emit(g.db, g.user, "results.status", f"Changed {n} result(s) of {d['number']} to {STATUS_LABEL[status]}", project_id=d["project_id"])
     return jsonify(dispatch_dict(d, True))
+
+
+@bp.get("/dispatches/<did>/results/<rid>/history")
+@login_required
+def result_history(did, rid):
+    _get_dispatch(did)
+    rows = g.db.all("SELECT * FROM result_status_history WHERE dispatch_id = ? AND result_id = ? ORDER BY changed_at",
+                    [did, rid])
+    return jsonify(items=[{"from": r["old_status"], "to": r["new_status"], "reason": r["reason"],
+                           "by": user_name(g.db, r["changed_by"]), "on": r["changed_at"]} for r in rows])
 
 
 @bp.post("/dispatches/<did>/release")

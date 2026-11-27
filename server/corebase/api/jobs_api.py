@@ -124,6 +124,36 @@ def preview_import(pid: str):
     return jsonify(targets=targets, files=files)
 
 
+EXPORT_KEYS = {"holeIds", "templateId", "idempotencyKey", "destinations", "grid", "encoding", "dateFormat", "quoting",
+               "includeSystemFields", "includeId", "includeFiles", "includeChildFiles", "includeMetadata"}
+
+
+def export_options(d: dict) -> dict:
+    """Export Options modal (OBS-069). Unknown parameters are rejected rather than ignored."""
+    from ..jobs import ENCODINGS, QUOTINGS
+    extra = sorted(set(d) - EXPORT_KEYS)
+    if extra:
+        raise ApiError(422, "INVALID", f"Unknown export option: {extra[0]}.")
+    dest = d.get("destinations") or ["csv"]
+    if not isinstance(dest, list) or not dest or any(x not in ("csv", "xlsx") for x in dest):
+        raise ApiError(422, "INVALID", "Destination must be CSV File and/or Excel File.")
+    out = {"destinations": dest,
+           "encoding": d.get("encoding") or "utf-8", "quoting": d.get("quoting") or "all",
+           "dateFormat": d.get("dateFormat") or "mdy", "grid": d.get("grid") or "default"}
+    if out["encoding"] not in ENCODINGS:
+        raise ApiError(422, "INVALID", "Unknown file encoding.")
+    if out["quoting"] not in QUOTINGS:
+        raise ApiError(422, "INVALID", "Unknown CSV quoting option.")
+    if out["dateFormat"] not in ("iso", "mdy", "dmy"):
+        raise ApiError(422, "INVALID", "Unknown date format.")
+    if out["grid"] != "default" and not g.db.one("SELECT id FROM grids WHERE id = ?", [out["grid"]]):
+        raise ApiError(422, "INVALID", "Unknown grid.")
+    for k in ("includeSystemFields", "includeId", "includeFiles", "includeChildFiles", "includeMetadata"):
+        if k in d:
+            out[k] = bool(d[k])
+    return out
+
+
 @bp.post("/projects/<pid>/exports")
 @login_required
 def create_export(pid: str):
@@ -139,14 +169,15 @@ def create_export(pid: str):
         hole, _ = require_hole(hid)
         if hole["project_id"] != pid:
             raise ApiError(422, "INVALID", "All holes must belong to this project.")
-    params = {"holeIds": hole_ids, "quoting": "all" if d.get("quoting") == "all" else "minimal",
-              "dateFormat": d.get("dateFormat") if d.get("dateFormat") in ("mdy", "dmy") else "iso"}
+    params = {"holeIds": hole_ids, **export_options(d)}
     if d.get("templateId"):
         t = g.db.one("SELECT * FROM export_templates WHERE id = ? AND project_id = ?", [d["templateId"], pid])
         if not t or not (t["shared"] or t["created_by"] == g.user["id"] or g.user["is_admin"]):
             raise ApiError(422, "INVALID", "Unknown export template.")
-        params.update(quoting=t["quoting"], dateFormat=t["date_format"],
-                      template={"files": loads(t["files"], []), "includeFiles": bool(t["include_files"])})
+        opts = loads(t.get("options"), {}) if t.get("options") else {}
+        params["template"] = {"files": loads(t["files"], []), "includeFiles": bool(t["include_files"]),
+                              "quoting": t["quoting"], "dateFormat": t["date_format"],
+                              "encoding": t.get("encoding") or "utf-8", **opts}
     j = _new_job("export", project, params, key)
     return jsonify(job_dict(j)), 202
 

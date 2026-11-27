@@ -17,8 +17,19 @@ def tpl_dict(t: dict) -> dict:
     return {"id": t["id"], "projectId": t["project_id"], "projectName": p["name"] if p else "", "type": "drillhole",
             "name": t["name"], "code": t["code"] or "", "description": t["description"] or "", "shared": bool(t["shared"]),
             "quoting": t["quoting"], "dateFormat": t["date_format"], "includeFiles": bool(t["include_files"]),
+            "encoding": t.get("encoding") or "utf-8", **_opts(t),
             "files": loads(t["files"], []), "createdBy": user_name(g.db, t["created_by"]),
             "createdOn": t["created_at"], "modifiedOn": t["updated_at"], "canEdit": _can_edit(t)}
+
+
+OPTION_KEYS = ("destinations", "grid", "includeMetadata", "includeChildFiles", "includeSystemFields", "includeId")
+
+
+def _opts(t: dict) -> dict:
+    o = loads(t.get("options"), {}) if t.get("options") else {}
+    return {"destinations": o.get("destinations") or ["csv"], "grid": o.get("grid") or "default",
+            "includeMetadata": bool(o.get("includeMetadata")), "includeChildFiles": bool(o.get("includeChildFiles")),
+            "includeSystemFields": bool(o.get("includeSystemFields", False)), "includeId": bool(o.get("includeId"))}
 
 
 def _can_edit(t: dict) -> bool:
@@ -36,7 +47,7 @@ def _get(tid: str) -> dict:
     return t
 
 
-def _clean(d: dict, project_id: str) -> dict:
+def _clean(d: dict, project_id: str, cur_options: str | None = None) -> dict:
     out = {}
     if "name" in d:
         out["name"] = str(d["name"]).strip()
@@ -49,8 +60,23 @@ def _clean(d: dict, project_id: str) -> dict:
         out["shared"] = 1 if d["shared"] else 0
     if "includeFiles" in d:
         out["include_files"] = 1 if d["includeFiles"] else 0
+    from ..jobs import ENCODINGS, QUOTINGS
     if "quoting" in d:
-        out["quoting"] = "all" if d["quoting"] == "all" else "minimal"
+        if d["quoting"] not in QUOTINGS:
+            raise ApiError(422, "INVALID", "Unknown CSV quoting option.")
+        out["quoting"] = d["quoting"]
+    if "encoding" in d:
+        if d["encoding"] not in ENCODINGS:
+            raise ApiError(422, "INVALID", "Unknown file encoding.")
+        out["encoding"] = d["encoding"]
+    if any(k in d for k in OPTION_KEYS):
+        cur = loads(cur_options, {}) if cur_options else {}
+        for k in OPTION_KEYS:
+            if k in d:
+                cur[k] = d[k]
+        if any(x not in ("csv", "xlsx") for x in cur.get("destinations") or ["csv"]):
+            raise ApiError(422, "INVALID", "Destination must be CSV Files and/or Excel Files.")
+        out["options"] = dumps(cur)
     if "dateFormat" in d:
         out["date_format"] = d["dateFormat"] if d["dateFormat"] in ("iso", "mdy", "dmy") else "iso"
     if "files" in d:
@@ -69,8 +95,13 @@ def _clean(d: dict, project_id: str) -> dict:
             name = str(f.get("name") or "").strip()
             if not name:
                 raise ApiError(422, "INVALID", "Each output file needs a name.")
+            ok = cols.get(f["source"], set())
+            labels = {str(k): str(v).strip() for k, v in (f.get("labels") or {}).items()
+                      if str(v).strip() and (k in ("hole", "from", "to", "depth", "grid", "x", "y", "z") or k in ok)}
             files.append({"id": f.get("id") or new_id(), "name": name, "source": f["source"],
-                          "columns": [c for c in f.get("columns") or [] if c in cols.get(f["source"], set())]})
+                          "columns": [c for c in f.get("columns") or [] if c in ok],
+                          # B19: removing every column keeps the file to its key columns, not all columns
+                          "allColumns": bool(f.get("allColumns", not f.get("columns"))), "labels": labels})
         out["files"] = dumps(files)
     return out
 
@@ -104,7 +135,7 @@ def create_template():
         raise ApiError(422, "INVALID", "Name is required.")
     t = now()
     row = {"id": new_id(), "project_id": d["projectId"], "name": "", "code": "", "description": "", "shared": 1,
-           "quoting": "minimal", "date_format": "iso", "include_files": 0, "files": "[]",
+           "quoting": "all", "date_format": "mdy", "encoding": "utf-8", "include_files": 0, "files": "[]",
            "created_by": g.user["id"], "created_at": t, "updated_at": t}
     row.update(_clean(d, d["projectId"]))
     g.db.insert("export_templates", row)
@@ -117,7 +148,7 @@ def save_template(tid: str):
     t = _get(tid)
     if not _can_edit(t):
         raise ApiError(403, "READ_ONLY", "Only the owner or an administrator can change this template.")
-    upd = _clean(request.get_json(silent=True) or {}, t["project_id"])
+    upd = _clean(request.get_json(silent=True) or {}, t["project_id"], t.get("options"))
     upd["updated_at"] = now()
     g.db.update("export_templates", tid, upd)
     return jsonify(tpl_dict(_get(tid)))

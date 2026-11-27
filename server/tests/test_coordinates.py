@@ -44,7 +44,7 @@ def test_coordinates_import_export_clone(app, api):
     assert j["status"] == "succeeded", j
     k1 = next(h for h in api.get(f"/api/projects/{proj['id']}/holes").json["items"] if h["holeNumber"] == "K1")
     assert api.get(f"/api/holes/{k1['id']}/coordinates").json["x"] == "500100.5"
-    j = run_job(app, api, api.post(f"/api/projects/{proj['id']}/exports", {"holeIds": [k1["id"]]}))
+    j = run_job(app, api, api.post(f"/api/projects/{proj['id']}/exports", {"holeIds": [k1["id"]], "quoting": "minimal"}))
     z = zipfile.ZipFile(io.BytesIO(api.get(f"/api/files/{j['outputFileId']}").data))
     coords = next(n for n in z.namelist() if n.endswith("Coordinates.csv"))
     assert "K1,WGS 84 / UTM zone 37S,500100.5,9600200,1500" in z.read(coords).decode("utf-8-sig")

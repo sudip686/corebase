@@ -101,7 +101,7 @@ def test_import_all_or_nothing_and_export(app, api):
     job = api.get(f"/api/jobs/{r.json['id']}").json
     assert job["status"] == "failed" and job["logFileId"]
     log = api.get(f"/api/files/{job['logFileId']}").data.decode("utf-8-sig")
-    assert "To must be greater than From." in log and "TYPE_NUMERIC" in log
+    assert "BR-INT-01,block,To must be greater than From" in log and "TYPE_NUMERIC,block,Value must be a number" in log
     assert api.get(f"/api/projects/{proj['id']}/holes").json["total"] == 0
 
     good = b"HoleID,From_m,To_m\r\nDH-002,0,5.5\r\nDH-002,5.5,12\r\n"

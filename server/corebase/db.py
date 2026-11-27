@@ -84,6 +84,9 @@ CREATE TABLE IF NOT EXISTS export_templates (
   shared INTEGER NOT NULL DEFAULT 1, quoting TEXT NOT NULL DEFAULT 'minimal', date_format TEXT NOT NULL DEFAULT 'iso',
   include_files INTEGER NOT NULL DEFAULT 0, files TEXT NOT NULL DEFAULT '[]', created_by TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS result_status_history (
+  id TEXT PRIMARY KEY, result_id TEXT NOT NULL, dispatch_id TEXT NOT NULL, old_status TEXT, new_status TEXT NOT NULL,
+  reason TEXT NOT NULL, changed_by TEXT, changed_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS grids (
   id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, code TEXT, proj4 TEXT, geographic INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL);
@@ -211,6 +214,8 @@ class Database:
 
 
 _COLUMNS = [
+    ("export_templates", "encoding", "TEXT"),
+    ("export_templates", "options", "TEXT"),
     ("holes", "assigned_to", "TEXT"),
     ("users", "notifications_seen_at", "TEXT"),
     ("posts", "edited", "INTEGER NOT NULL DEFAULT 0"),

@@ -168,10 +168,10 @@ function CertificateUpload({ dispatch, onDone }) {
 
 function StatusModal({ results, onClose, onApply }) {
   const [s, setS] = useState("passed"); const [reason, setReason] = useState("");
-  return html`<${Modal} title="Change Status" icon="state" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${s === "accepted_with_failure" && !reason.trim()} onClick=${() => { onApply(s, reason); onClose(); }}>Change</button>`}>
+  return html`<${Modal} title="Change Status" icon="state" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!reason.trim()} onClick=${() => { onApply(s, reason); onClose(); }}>Change</button>`}>
     <div>${results.length} result(s) selected</div>
     <${Field} label="Status"><select value=${s} onChange=${(e) => setS(e.target.value)}>${Object.entries(STATUS_LABEL).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></${Field}>
-    <${Field} label="Reason" required=${s === "accepted_with_failure"}><textarea rows="2" value=${reason} onInput=${(e) => setReason(e.target.value)} /></${Field}>
+    <${Field} label="Reason" required><textarea rows="2" value=${reason} onInput=${(e) => setReason(e.target.value)} /></${Field}>
   </${Modal}>`;
 }
 

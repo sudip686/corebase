@@ -5,11 +5,12 @@ import { html, useState, useEffect, useRef, api, useLoad, Loading, ErrorBox, Ico
   TypedDelete, Empty, fmtDate, fmtDateTime, initials, navigate, toast, toastError, STATUS, STATE, fileUrl, useSort, sortBy } from "../lib.js";
 
 export async function watchJob(job, label) {
+  // MX: no automatic download — the toast points to the Jobs page, where the file is downloaded (OBS-070)
   toast("Your job has been successfully submitted. Please visit the Jobs page.");
   for (let i = 0; i < 120; i++) {
     await new Promise((r) => setTimeout(r, 1500));
     const j = await api.get(`/jobs/${job.id}`);
-    if (j.status === "succeeded") { toast(`${j.name}: ${j.summary || "done"}`); if (j.outputFileId) window.location.href = fileUrl(j.outputFileId); return j; }
+    if (j.status === "succeeded") { toast(`${j.name}: ${j.summary || "done"}`); return j; }
     if (j.status === "failed") { toast(`${j.name}: ${j.summary}`, "error"); return j; }
   }
   return null;
@@ -20,27 +21,57 @@ export function exportHoles(projectId, holeIds, opts) {
     .then((j) => watchJob(j, "Export"), toastError);
 }
 
-export const DATE_FORMATS = { iso: "YYYY-MM-DD", dmy: "DD/MM/YYYY", mdy: "MM/DD/YYYY" };
+export const DATE_FORMATS = { mdy: "MM/DD/YYYY", dmy: "DD/MM/YYYY", iso: "YYYY-MM-DD" };
+export const QUOTING = { all: "All values", nonnumeric: "Non-numeric values only", minimal: "Values with special characters only" };
+export const ENCODINGS = { "utf-8": "UTF-8", "utf-8-bom": "UTF-8 with BOM", "utf-16": "UTF-16", "windows-1252": "Windows-1252" };
 export function datePreview(f) {
   const d = new Date(); const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), dd = String(d.getDate()).padStart(2, "0");
   return f === "dmy" ? `${dd}/${m}/${y}` : f === "mdy" ? `${m}/${dd}/${y}` : `${y}-${m}-${dd}`;
 }
 
-export function ExportOptions({ count, projectId, onClose, onExport }) {
-  const [quoting, setQuoting] = useState("minimal"); const [dateFormat, setDateFormat] = useState("iso"); const [templateId, setT] = useState("");
-  const tpls = useLoad(() => (projectId ? api.get(`/export-templates?projectId=${projectId}&size=100`) : Promise.resolve({ items: [] })), [projectId]);
-  const t = (tpls.data?.items || []).find((x) => x.id === templateId);
+export function DestinationPicker({ value, onChange }) {
+  const all = value.includes("csv") && value.includes("xlsx");
+  const flip = (k) => { const v = value.includes(k) ? value.filter((x) => x !== k) : [...value, k]; if (v.length) onChange(v); };
+  return html`<div class="chips">
+    <label class="check"><input type="checkbox" checked=${all} onChange=${() => onChange(all ? ["csv"] : ["csv", "xlsx"])} /> All</label>
+    <label class="check"><input type="checkbox" checked=${value.includes("csv")} onChange=${() => flip("csv")} /> CSV File</label>
+    <label class="check"><input type="checkbox" checked=${value.includes("xlsx")} onChange=${() => flip("xlsx")} /> Excel File</label></div>`;
+}
+
+export function GridSelect({ value, onChange }) {
+  const grids = useLoad(() => api.get("/grids"), []);
+  return html`<select value=${value} onChange=${(e) => onChange(e.target.value)}><option value="default">Activity Default</option>
+    ${(grids.data?.items || []).map((x) => html`<option value=${x.id}>${x.name}</option>`)}</select>`;
+}
+
+const INCLUDES = [["includeSystemFields", "Include system fields"], ["includeId", "Include ID column"], ["includeFiles", "Include files"],
+  ["includeChildFiles", "Include child table files"], ["includeMetadata", "Include metadata"]];
+
+export function ExportOptions({ count, projectId, onClose, onExport, templateId = "" }) {
+  // OBS-069: Destination, Grid, File Encoding, Date Format (+ preview), CSV Quoting, five include checkboxes
+  const [o, setO] = useState({ destinations: ["csv"], grid: "default", encoding: "utf-8", dateFormat: "mdy", quoting: "all",
+    includeSystemFields: false, includeId: false, includeFiles: false, includeChildFiles: false, includeMetadata: false });
+  const set = (p) => setO({ ...o, ...p });
+  const go = () => { onExport(templateId ? { templateId } : o); onClose(); };
   return html`<${Modal} title="Export Options" icon="download" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button>
-    <button class="btn primary" onClick=${() => { onExport(templateId ? { templateId } : { quoting, dateFormat }); onClose(); }}>Export</button>`}>
-    <div class="muted">${count} drill hole${count === 1 ? "" : "s"} will be exported as CSV files in a ZIP.</div>
-    <${Field} label="Export Template"><select value=${templateId} onChange=${(e) => setT(e.target.value)}><option value="">Default (all tables, all columns)</option>
-      ${(tpls.data?.items || []).map((x) => html`<option value=${x.id}>${x.name}</option>`)}</select></${Field}>
-    ${t ? html`<div class="small muted">${t.files.length} file(s) · quoting: ${t.quoting === "all" ? "All values" : "Only when needed"} · dates: ${DATE_FORMATS[t.dateFormat]}${t.includeFiles ? " · includes files" : ""}</div>` : html`
-    <${Field} label="CSV quoting"><select value=${quoting} onChange=${(e) => setQuoting(e.target.value)}><option value="minimal">Only when needed</option><option value="all">All values</option></select></${Field}>
-    <${Field} label="Date Format"><select value=${dateFormat} onChange=${(e) => setDateFormat(e.target.value)}>${Object.entries(DATE_FORMATS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select>
-      <span class="small muted">Preview: ${datePreview(dateFormat)}</span></${Field}>`}
-    <div class="small muted">Download links expire after 3 days.</div>
+    <button class="btn primary" onClick=${go}>Export</button>`}>
+    <div class="muted">${count} drill hole${count === 1 ? "" : "s"} selected</div>
+    <${Field} label="Destination" required><${DestinationPicker} value=${o.destinations} onChange=${(v) => set({ destinations: v })} /></${Field}>
+    <${Field} label="Grid"><${GridSelect} value=${o.grid} onChange=${(v) => set({ grid: v })} /></${Field}>
+    <${Field} label="File Encoding"><select value=${o.encoding} onChange=${(e) => set({ encoding: e.target.value })}>${Object.entries(ENCODINGS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></${Field}>
+    <${Field} label="Date Format"><select value=${o.dateFormat} onChange=${(e) => set({ dateFormat: e.target.value })}>${Object.entries(DATE_FORMATS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select>
+      <span class="small muted">Preview: ${datePreview(o.dateFormat)}</span></${Field}>
+    <${Field} label="CSV Quoting"><select value=${o.quoting} onChange=${(e) => set({ quoting: e.target.value })}>${Object.entries(QUOTING).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></${Field}>
+    ${INCLUDES.map(([k, l]) => html`<label class="check" key=${k}><input type="checkbox" checked=${o[k]} onChange=${(e) => set({ [k]: e.target.checked })} /> ${l}</label>`)}
   </${Modal}>`;
+}
+
+export function ExportButton({ projectId, onOptions, onTemplate, cls = "btn" }) {
+  // Export ▾ → Export Options… or one of the project's export templates (AT-HOLE-02)
+  const tpls = useLoad(() => (projectId ? api.get(`/export-templates?projectId=${projectId}&size=100`) : Promise.resolve({ items: [] })), [projectId]);
+  const items = [{ label: "Export Options…", onClick: onOptions }, ...((tpls.data?.items || []).length ? ["-"] : []),
+    ...(tpls.data?.items || []).map((t) => ({ label: t.name, onClick: () => onTemplate(t.id) }))];
+  return html`<${Menu} left items=${items} trigger=${(t) => html`<button class=${cls} onClick=${(e) => { e.stopPropagation(); t(); }}><${Icon} name="download" />Export ▾</button>`} />`;
 }
 
 export function ChangeState({ holes, onClose, onDone }) {
@@ -147,7 +178,7 @@ function ImportDialog({ project, onClose, onDone }) {
       <${Field} label="Activity" required><select value=${activityId} onChange=${(e) => setA(e.target.value)}>${project.activities.map((a) => html`<option value=${a.id}>${a.name}</option>`)}</select></${Field}></div>
     <div class=${"dropzone" + (over ? " over" : "")} onDragOver=${(e) => { e.preventDefault(); setOver(true); }} onDragLeave=${() => setOver(false)}
       onDrop=${(e) => { e.preventDefault(); setOver(false); add(e.dataTransfer.files); }}>
-      <${Icon} name="upload" size="28" /><div>Drag & Drop CSV or Excel (.xlsx) file(s) here or <a onClick=${() => input.current.click()}>browse</a>.</div>
+      <${Icon} name="upload" size="28" /><div>Drag & Drop CSV file(s) here or <a onClick=${() => input.current.click()}>browse</a>.</div>
       <input ref=${input} type="file" accept=".csv,.xlsx" multiple hidden onChange=${(e) => add(e.target.files)} /></div>
     ${files.length > 0 && html`<div>${files.map((f, i) => html`<div class="row small"><${Icon} name="file" />${f.name}<span class="muted">${(f.size / 1024).toFixed(1)} KB</span>
       <button class="iconbtn" aria-label="Remove" onClick=${() => setFiles(files.filter((_, j) => j !== i))}><${Icon} name="x" size="14" /></button></div>`)}</div>`}
@@ -265,7 +296,8 @@ export function DrillHolesPage({ projectId, user, tab = "holes" }) {
       <button class="btn" disabled=${sel.length !== 1 || !canEdit} onClick=${() => setModal({ type: "rename", hole: selected[0] })}><${Icon} name="edit" />Edit Name</button>
       <button class="btn" disabled=${!canEdit} onClick=${() => setModal({ type: "state", holes: selected })}><${Icon} name="state" />Change State</button>
       <button class="btn" disabled=${!canEdit} onClick=${() => setModal({ type: "assign", holes: selected })}><${Icon} name="user" />Assign</button>
-      <button class="btn" onClick=${() => setModal({ type: "export", holes: selected })}><${Icon} name="download" />Export</button>
+      <${ExportButton} projectId=${projectId} onOptions=${() => setModal({ type: "export", holes: selected })}
+        onTemplate=${(tid) => exportHoles(projectId, selected.map((h) => h.id), { templateId: tid })} />
       <button class="btn" disabled=${sel.length !== 1 || !canEdit} onClick=${() => setModal({ type: "clone", hole: selected[0] })}><${Icon} name="copy" />Clone</button>
       <button class="btn" disabled=${sel.length !== 1 || !canEdit} onClick=${() => setModal({ type: "delete", hole: selected[0] })}><${Icon} name="trash" />Delete</button></div>`}
     <div class="card">${holes.error ? html`<${ErrorBox} error=${holes.error} />` : !items.length && !holes.loading ?

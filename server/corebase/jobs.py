@@ -230,12 +230,29 @@ def safe_cell(v):
     return v
 
 
-def write_csv(rows: list[list], quoting: str = "minimal") -> bytes:
+ENCODINGS = {"utf-8": "utf-8", "utf-8-bom": "utf-8-sig", "utf-16": "utf-16", "windows-1252": "cp1252"}
+QUOTINGS = ("all", "nonnumeric", "minimal", "none")
+
+
+def _is_num(v) -> bool:
+    return bool(re.fullmatch(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?", str(v)))
+
+
+def write_csv(rows: list[list], quoting: str = "minimal", encoding: str = "utf-8-bom") -> bytes:
+    """CRLF CSV. quoting: all | nonnumeric (text quoted, numbers bare) | minimal (special characters
+    only) | none. encoding: utf-8 (no BOM, export default) | utf-8-bom | utf-16 | windows-1252."""
     buf = io.StringIO()
-    w = csv.writer(buf, lineterminator="\r\n",
-                   quoting=csv.QUOTE_ALL if quoting == "all" else csv.QUOTE_MINIMAL)
-    w.writerows([[safe_cell(v) for v in r] for r in rows])
-    return buf.getvalue().encode("utf-8-sig")
+    cells = [[safe_cell(v) for v in r] for r in rows]
+    if quoting == "nonnumeric":
+        def q(v):
+            v = "" if v is None else str(v)
+            return v if v == "" or _is_num(v) else '"' + v.replace('"', '""') + '"'
+        buf.write("".join(",".join(q(v) for v in r) + "\r\n" for r in cells))
+    else:
+        mode = {"all": csv.QUOTE_ALL, "none": csv.QUOTE_NONE}.get(quoting, csv.QUOTE_MINIMAL)
+        w = csv.writer(buf, lineterminator="\r\n", quoting=mode, escapechar="\\" if mode == csv.QUOTE_NONE else None)
+        w.writerows(cells)
+    return buf.getvalue().encode(ENCODINGS.get(encoding, "utf-8-sig"), errors="replace")
 
 
 # ---------------------------------------------------------------- import
@@ -316,7 +333,14 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
              **{(r["code"] or "").lower(): r for r in db.all("SELECT * FROM grids") if r["code"]}}
     table_rows: dict[tuple[str, str], list] = {}  # (hole, table_id) -> [(line, from, to, vals, file)]
 
+    list_names = {r["id"]: r["name"] for r in db.all("SELECT id, name FROM lists")}
+
     def problem(file, line, hole, col, value, rule, msg):
+        # import log wording (AT-POC-05 fixture): rule ids + messages as the log spec defines them
+        if rule == "TYPE_NUMERIC":
+            msg = "Value must be a number"
+        elif rule == "TO_LE_FROM":
+            rule, msg = "BR-INT-01", "To must be greater than From"
         problems.append([file, line, hole, col, value, rule, "block", msg])
 
     for fid in p["fileIds"]:
@@ -371,6 +395,7 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
                 for iss in V.validate_value({**d, "required": False}, raw, lv):
                     msg = iss.message
                     if iss.code == "LIST_VALUE_UNKNOWN":
+                        msg = f"{raw} is not a value in list {list_names.get(d.get('list_id'), d['name'])}"
                         close = difflib.get_close_matches(raw, sorted(lv.get(d.get("list_id"), set())), n=1, cutoff=0.5) or \
                             [v for v in lv.get(d.get("list_id"), set()) if v.lower() == raw.lower()]
                         if close:
@@ -398,10 +423,16 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
         for ln, frm, to, vals, fname, head in items:
             for iss in res.get(str(ln), []):
                 col = next((h for h in head if norm(h) in (FROM_KEYS if iss.field == "from" else TO_KEYS)), iss.field)
-                problem(fname, ln, hole, col, frm if iss.field == "from" else to, iss.code, iss.message)
+                val = frm if iss.field == "from" else to
+                if iss.code in ("GAP", "OVERLAP", "DUPLICATE") and iss.severity != V.BLOCK:
+                    # gaps/overlaps under the 'error' policy are warnings in the log; data still imports
+                    warnings.append([fname, ln, hole, col, val, iss.rule_id or iss.code, "warning", iss.message])
+                    continue
+                problem(fname, ln, hole, col, val, iss.code, iss.message)
 
     log_head = ["file", "line", "hole", "column", "value", "rule_id", "severity", "message"]
     if problems:
+        problems.sort(key=lambda x: (str(x[0]), int(x[1] or 0)))  # log in file/line order
         raise JobError(f"Import failed: {len(problems)} error(s). Nothing was imported. Download the log for details.",
                        write_csv([log_head] + problems + warnings).decode("utf-8-sig"))
 
@@ -523,17 +554,33 @@ def safe_name(s: str) -> str:
 
 
 def run_export(db: Session, job: dict, cfg: dict) -> None:
+    """Export Options (OBS-069) / template export (OBS-024): one ZIP with a CSV and/or an Excel
+    workbook per activity, optional files/ folder for hole and child-table files."""
     p = loads(job["params"], {})
     user = db.one("SELECT * FROM users WHERE id = ?", [job["created_by"]])
-    quoting, date_format = p.get("quoting", "minimal"), p.get("dateFormat", "iso")
+    o = {"quoting": p.get("quoting", "minimal"), "dateFormat": p.get("dateFormat", "mdy"),
+         "encoding": p.get("encoding", "utf-8"), "destinations": p.get("destinations") or ["csv"],
+         "grid": p.get("grid") or "default", "includeSystemFields": bool(p.get("includeSystemFields", True)),
+         "includeId": bool(p.get("includeId")), "includeFiles": bool(p.get("includeFiles")),
+         "includeChildFiles": bool(p.get("includeChildFiles")), "includeMetadata": bool(p.get("includeMetadata"))}
+    tpl = p.get("template")
+    if tpl:
+        o.update({k: v for k, v in tpl.items() if k != "files" and v is not None})
     holes = [h for h in (db.one("SELECT * FROM holes WHERE id = ?", [i]) for i in p["holeIds"]) if h]
     if not holes:
         raise JobError("None of the selected holes exist any more.")
     by_activity: dict[str, list] = {}
     for h in holes:
         by_activity.setdefault(h["activity_id"], []).append(h)
-    tpl = p.get("template")
+    names: dict[str, str] = {}
+    def uname(uid):
+        if uid not in names:
+            from .services import user_name
+            names[uid] = user_name(db, uid) if uid else ""
+        return names[uid]
+    o["uname"] = uname
     zbuf = io.BytesIO()
+    skipped_grid = 0
     with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as z:
         from .services import visible_bundle
         for aid, hs in by_activity.items():
@@ -543,53 +590,105 @@ def run_export(db: Session, job: dict, cfg: dict) -> None:
             specs = (tpl or {}).get("files") or [{"name": f"{aname} - {b['header']['name'] or 'Header'}", "source": "header"}] + \
                 [{"name": f"{aname} - Coordinates", "source": "coordinates"}] + \
                 [{"name": f"{aname} - {t['name']}", "source": t["id"]} for t in b["tables"]]
+            sheets = []
             for spec in specs:
-                body = _export_file(db, b, hs, spec, date_format)
-                if body is not None:
-                    z.writestr(f"{safe_name(spec['name'])}.csv", write_csv(body, quoting))
-            if (tpl or {}).get("includeFiles"):
+                body = _export_file(db, b, hs, spec, o)
+                if body is None:
+                    continue
+                skipped_grid += body.pop() if spec["source"] == "coordinates" else 0
+                if "csv" in o["destinations"]:
+                    z.writestr(f"{safe_name(spec['name'])}.csv", write_csv(body, o["quoting"], o["encoding"]))
+                sheets.append((spec["name"], body))
+            if "xlsx" in o["destinations"] and sheets:
+                from openpyxl import Workbook
+                wb = Workbook()
+                wb.remove(wb.active)
+                used: set[str] = set()
+                for nm, body in sheets:
+                    title = re.sub(r"[\\/*?:\[\]]", "_", nm)[:31] or "Sheet"
+                    while title in used:
+                        title = title[:28] + f"_{len(used)}"
+                    used.add(title)
+                    ws = wb.create_sheet(title)
+                    for r in body:
+                        ws.append([safe_cell(v) for v in r])
+                xb = io.BytesIO()
+                wb.save(xb)
+                z.writestr(f"{aname}.xlsx", xb.getvalue())
+            field_kind = {f["id"]: "header" for f in b["header"]["fields"]}
+            for t in b["tables"]:
+                field_kind.update({c["id"]: "table" for c in t["columns"]})
+            if o["includeFiles"] or o["includeChildFiles"]:
                 for h in hs:
-                    for f in db.all("SELECT filename, data FROM files WHERE hole_id = ?", [h["id"]]):
-                        if f["data"] is not None:
-                            z.writestr(f"files/{safe_name(h['hole_number'])}/{safe_name(f['filename'])}", blob(f["data"]))
+                    for f in db.all("SELECT filename, field_id, data FROM files WHERE hole_id = ? AND expired = 0", [h["id"]]):
+                        kind = field_kind.get(f["field_id"] or "", "header")
+                        if f["data"] is None or (kind == "table" and not o["includeChildFiles"]) or \
+                                (kind == "header" and not o["includeFiles"]):
+                            continue
+                        z.writestr(f"files/{safe_name(h['hole_number'])}/{safe_name(f['filename'])}", blob(f["data"]))
     data = zbuf.getvalue()
     fid = store_file(db, f"{safe_name(job['name'])}.zip", data, "application/zip", user["id"])
     expires = (datetime.now(timezone.utc) + timedelta(days=cfg.get("EXPORT_TTL_DAYS", 3))).isoformat(timespec="milliseconds")
+    note = f" {skipped_grid} hole(s) have coordinates in another grid; their coordinates were left blank." if skipped_grid else ""
     db.update("jobs", job["id"], {"status": "succeeded", "progress": 100, "finished_at": now(),
                                   "output_file_id": fid, "expires_at": expires,
-                                  "error_summary": f"Exported {len(holes)} holes."})
+                                  "error_summary": f"Exported {len(holes)} holes.{note}"})
     emit(db, user, "exported", f"Data export finished ({job['name']})", project_id=job["project_id"], job_id=job["id"])
 
 
-def _export_file(db: Session, b: dict, holes: list, spec: dict, date_format: str) -> list[list] | None:
-    """One CSV: header fields or one table, optionally restricted/ordered to spec['columns']."""
+def _export_file(db: Session, b: dict, holes: list, spec: dict, o: dict) -> list[list] | None:
+    """One output file: header fields, coordinates or one table. A template file may restrict/order
+    columns (spec['columns']; allColumns=False keeps an empty selection empty) and rename them
+    (spec['labels']: {'hole'|'from'|'to'|'depth'|<column id>: label})."""
+    date_format = o["dateFormat"]
+    labels = spec.get("labels") or {}
+    lab = lambda key, default: labels.get(key) or default  # noqa: E731
     def pick(defs):
         want = spec.get("columns") or []
-        if not want:
+        if spec.get("allColumns", not want):
             return defs
         by = {d["id"]: d for d in defs}
         return [by[c] for c in want if c in by]
+    def meta_head():
+        return ["Created By", "Created On", "Modified By", "Modified On"] if o["includeMetadata"] else []
+    def meta(r):
+        u = o["uname"]
+        return [u(r.get("created_by")), r.get("created_at") or "", u(r.get("updated_by")), r.get("updated_at") or ""] \
+            if o["includeMetadata"] else []
     if spec["source"] == "header":
         fields = pick([f for f in b["header"]["fields"]])
-        rows = [["Hole Number", "Status", "State"] + [f["name"] for f in fields]]
+        sysf = o["includeSystemFields"] or o["includeMetadata"]
+        rows = [(["ID"] if o["includeId"] else []) + [lab("hole", "Hole Number")] + (["Status", "State"] if sysf else []) +
+                [lab(f["id"], f["name"]) for f in fields] + meta_head()]
         from .services import computed_header
         for h in holes:
             hv = computed_header(db, h, b["header"])[0]
-            rows.append([h["hole_number"], h["status"], h["state"]] + [_fmt_value(f, hv.get(f["id"]), date_format) for f in fields])
+            rows.append((["" + h["id"]] if o["includeId"] else []) + [h["hole_number"]] +
+                        ([h["status"], h["state"]] if sysf else []) +
+                        [_fmt_value(f, hv.get(f["id"]), date_format) for f in fields] + meta(h))
         return rows
     if spec["source"] == "coordinates":
         from .api.coordinates import coords_of
-        rows = [["Hole Number", "Grid", "Easting", "Northing", "Elevation"]]
+        rows = [[lab("hole", "Hole Number"), lab("grid", "Grid"), lab("x", "Easting"), lab("y", "Northing"), lab("z", "Elevation")]]
+        other = 0
         for h in holes:
             c = coords_of(db, h["id"])
-            rows.append([h["hole_number"], (c["grid"] or {}).get("name", "") if c else "", *((c[k] or "") if c else "" for k in ("x", "y", "z"))])
+            g_ = (c or {}).get("grid") or {}
+            if c and o["grid"] not in ("default", "", None) and g_.get("id") != o["grid"]:
+                other += 1  # [PROP] no grid transformation in the POC: coordinates in another grid stay blank
+                gr = db.one("SELECT name FROM grids WHERE id = ?", [o["grid"]])
+                rows.append([h["hole_number"], gr["name"] if gr else "", "", "", ""])
+                continue
+            rows.append([h["hole_number"], g_.get("name", ""), *((c[k] or "") if c else "" for k in ("x", "y", "z"))])
+        rows.append(other)  # popped by the caller
         return rows
     t = next((x for x in b["tables"] if x["id"] == spec["source"]), None)
     if t is None:
         return None
     cols = pick(t["columns"])
-    head = ["Hole Number"] + (["From", "To"] if t["rule_type"] == "interval" else
-                              ["Depth"] if t["rule_type"] == "depth" else []) + [c["name"] for c in cols]
+    head = (["ID"] if o["includeId"] else []) + [lab("hole", "Hole Number")] + \
+        ([lab("from", "From"), lab("to", "To")] if t["rule_type"] == "interval" else
+         [lab("depth", "Depth")] if t["rule_type"] == "depth" else []) + [lab(c["id"], c["name"]) for c in cols] + meta_head()
     out = [head]
     for h in holes:
         from .services import evaluate_table
@@ -598,7 +697,8 @@ def _export_file(db: Session, b: dict, holes: list, spec: dict, date_format: str
             rv = calc.get(r["id"], loads(r["vals"], {}))
             depth = ([r["depth_from"] or "", r["depth_to"] or ""] if t["rule_type"] == "interval" else
                      [r["depth_from"] or ""] if t["rule_type"] == "depth" else [])
-            out.append([h["hole_number"]] + depth + [_fmt_value(c, rv.get(c["id"]), date_format) for c in cols])
+            out.append((([r["id"]]) if o["includeId"] else []) + [h["hole_number"]] + depth +
+                       [_fmt_value(c, rv.get(c["id"]), date_format) for c in cols] + meta(r))
     return out
 
 
