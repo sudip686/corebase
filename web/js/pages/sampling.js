@@ -1,7 +1,7 @@
 // Sampling: Site Settings → Sampling, project Sample Dispatch, dispatch detail (samples, certificates, results,
 // status changes, release), hole Assay Results sheet and QAQC charts.
 import { html, useState, useRef, api, useLoad, Loading, ErrorBox, Icon, Pager, Search, PageHead, Empty, Menu, Modal, Field,
-  TypedDelete, fmtDate, fmtDateTime, navigate, toast, toastError, session, fileUrl } from "../lib.js";
+  TypedDelete, fmtDate, fmtDateTime, navigate, toast, toastError, session, download, downloadFile } from "../lib.js";
 
 const STATUS_LABEL = { imported: "Imported", passed: "Passed", warning: "Warning", failed: "Failed", accepted_with_failure: "Accepted with failure", undefined: "Undefined" };
 const STATUS_COLOUR = { passed: "var(--c-success)", warning: "var(--c-warning)", failed: "var(--c-error)", accepted_with_failure: "var(--c-admin)", imported: "var(--c-text-3)", undefined: "var(--c-text-3)" };
@@ -184,7 +184,7 @@ export function DispatchPage({ id, tab = "samples", user }) {
   const d = ld.data;
   const commitHeader = (vals) => api.patch(`/dispatches/${d.id}/header`, { values: vals }).then((r) => { ld.setData(r); setHv(null); }, toastError);
   const act = (p) => p.then((r) => ld.setData(r.dispatch || r), toastError);
-  const dl = () => { location.href = `/api/dispatches/${d.id}/submittal.csv?access_token=${encodeURIComponent(session.token || "")}`; };
+  const dl = () => download(`/api/dispatches/${d.id}/submittal.csv`);
   const res = {}; d.results.forEach((r) => { res[`${r.sampleId}|${r.analyteId}`] = r; });
   const tabs = [["samples", "Samples"], ["results", "Results"], ["certificates", "Certificates"]];
   const toggle = (rid) => setSel(sel.includes(rid) ? sel.filter((x) => x !== rid) : [...sel, rid]);
@@ -209,7 +209,7 @@ export function DispatchPage({ id, tab = "samples", user }) {
             onClick=${() => r && toggle(r.id)} title=${r ? `${STATUS_LABEL[r.status]}${r.reason ? " — " + r.reason : ""}${r.released ? " · released" : ""}` : ""}>${r ? html`<${Dot} s=${r.status} />${r.raw}` : ""}</td>`; })}</tr>`)}</tbody></table>`}</div>
       <div class="small muted">Click result cells to select them. Hover a cell to see its status and reason. Failed results are held back on release unless accepted.</div>`}
     ${tab === "certificates" && html`<div class="card">${!d.certificates.length ? html`<${Empty} title="No certificates yet." />` : html`<table class="grid"><thead><tr><th>Version</th><th>File</th><th>Imported</th><th>By</th></tr></thead><tbody>
-      ${d.certificates.map((c) => html`<tr><td>v${c.version}${c === d.certificates[0] ? " (current)" : ""}</td><td><a href=${fileUrl(c.fileId)}>${c.filename}</a></td><td>${fmtDateTime(c.createdOn)}</td><td>${c.createdBy}</td></tr>`)}</tbody></table>`}</div>`}
+      ${d.certificates.map((c) => html`<tr><td>v${c.version}${c === d.certificates[0] ? " (current)" : ""}</td><td><a onClick=${() => downloadFile(c.fileId)}>${c.filename}</a></td><td>${fmtDateTime(c.createdOn)}</td><td>${c.createdBy}</td></tr>`)}</tbody></table>`}</div>`}
     ${modal === "status" && html`<${StatusModal} results=${sel} onClose=${() => setModal(null)} onApply=${(s, reason) => act(api.post(`/dispatches/${d.id}/results/status`, { resultIds: sel, status: s, reason })).then(() => setSel([]))} />`}
     ${modal === "delete" && html`<${TypedDelete} title="Delete Sample Dispatch" what="dispatch" name=${d.number} onClose=${() => setModal(null)} onConfirm=${() => api.del(`/dispatches/${d.id}`).then(() => navigate(`/projects/${d.projectId}/drillhole?tab=dispatch`))} />`}
   </div>`;

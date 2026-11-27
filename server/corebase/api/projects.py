@@ -51,7 +51,10 @@ def list_projects():
     if q:
         items = [p for p in items if q in p["name"].lower() or q in (p["description"] or "").lower()]
     pins = _pins()
-    items.sort(key=lambda p: (p["id"] not in pins, p["name"].lower()))
+    col = {"name": "name", "description": "description", "location": "location", "lastUpdated": "updated_at"}.get(
+        request.args.get("sort") or "name", "name")
+    items.sort(key=lambda p: (p[col] or "").lower(), reverse=request.args.get("dir") == "desc")  # B10: whole list
+    items.sort(key=lambda p: p["id"] not in pins)  # pinned first (stable)
     total = len(items)
     items = items[(page - 1) * size: page * size]
     return jsonify(items=[project_dict(p) | {"pinned": p["id"] in pins} for p in items], page=page, size=size, total=total)
@@ -131,6 +134,15 @@ def _events(limit: int = 50, project_id: str | None = None, hole_id: str | None 
 def events():
     page, size = page_args()
     all_ev = _events(limit=100000, project_id=request.args.get("projectId"), hole_id=request.args.get("holeId"))
+    q = (request.args.get("q") or "").strip().lower()   # B15: search the whole history, not one page
+    if q:
+        all_ev = [e for e in all_ev if q in f"{e['description']} {e['user']} {e.get('targetPath') or ''}".lower()]
+    if request.args.get("user"):
+        all_ev = [e for e in all_ev if e["user"] == request.args["user"]]
+    if request.args.get("from"):
+        all_ev = [e for e in all_ev if (e["date"] or "") >= request.args["from"]]
+    if request.args.get("to"):
+        all_ev = [e for e in all_ev if (e["date"] or "")[:10] <= request.args["to"]]
     return jsonify(items=all_ev[(page - 1) * size: page * size], page=page, size=size, total=len(all_ev))
 
 

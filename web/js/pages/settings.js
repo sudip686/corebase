@@ -3,7 +3,7 @@ import { AiSettings } from "./ai.js";
 import { SamplingSettings } from "./sampling.js";
 import { ValidationsList, ValidationEditor } from "./validations.js";
 import { html, useState, useEffect, useRef, session, api, useLoad, Loading, ErrorBox, Icon, PageHead, Empty, Menu, Modal, Field, Search, Section, Panel,
-  TypedDelete, fmtDate, navigate, toast, toastError, useSort, sortBy } from "../lib.js";
+  TypedDelete, fmtDate, fmtDateTime, download, navigate, toast, toastError, useSort, sortBy } from "../lib.js";
 
 const KINDS = {
   lists: { group: "Logging", label: "Lists", one: "List", api: "/config/lists" },
@@ -31,7 +31,7 @@ function Cards() {
       ${card("Validations and Workflows", "Formula rules that check header fields and table rows.", [["Validations", "/configuration/validations"]])}
       ${card("Activities and Projects", "Combine headers and tables into activities, and assign them to projects.", [["Activities", "/configuration/activities"], ["Activity Groups", "/configuration/groups"], ["Projects", "/configuration/projects"], ["Grids", "/configuration/grids"]])}
       ${card("Integrations", "Connect CoreBase to other systems.", [["AI Assistant", "/configuration/ai"], ["API (planned)"]])}
-      ${card("Account", "Manage users and categories.", [["Users", "/configuration/users"], ["Categories", "/configuration/categories"], ["Tech Previews"]])}
+      ${card("Account", "Manage users and categories.", [["Users", "/configuration/users"], ["Categories", "/configuration/categories"], ["Feedback", "/configuration/feedback"], ["Tech Previews"]])}
     </div></div>`;
 }
 
@@ -160,7 +160,7 @@ function ListEditor({ id }) {
       <${Field} label="Category"><input list="cb-categories" value=${d.category} onInput=${(x) => e.set({ category: x.target.value })} /></${Field}>`}
     right=${html`<div class="row"><div class="section-title">Edit List</div><span class="spacer"></span>
       ${!e.isNew && html`<button class="btn" onClick=${() => listFile.current.click()}><${Icon} name="upload" />Import CSV</button>
-        <button class="btn" onClick=${() => (location.href = `/api/config/lists/${id}/export?access_token=${encodeURIComponent(session.token || "")}`)}><${Icon} name="download" />Export</button>
+        <button class="btn" onClick=${() => download(`/api/config/lists/${id}/export`)}><${Icon} name="download" />Export</button>
         <input type="file" accept=".csv" hidden ref=${listFile} onChange=${(x) => x.target.files[0] && importCsv(x.target.files[0])} />`}</div><table class="deflist"><thead><tr><th>#</th><th>Active</th><th>Colour</th><th>Value *</th><th>Description</th><th></th></tr></thead>
       <tbody>${vals.map((v, i) => html`<tr><td class="muted">${i + 1}</td><td><input type="checkbox" aria-label="Active" checked=${v.active !== false} onChange=${(x) => setV(i, { active: x.target.checked })} /></td>
         <td><input type="color" class="swatch" aria-label="Colour" value=${v.colour || "#ffffff"} onInput=${(x) => setV(i, { colour: x.target.value })} /></td>
@@ -172,7 +172,7 @@ function ListEditor({ id }) {
 
 // ------------------------------------------------------------------ table builder
 function TableEditor({ id }) {
-  const e = useEditor("tables", id, { name: "", label: "", description: "", category: "", rule_type: "interval", special_type: "none", allow_gaps: false, allow_overlaps: false, allow_duplicates: false, overlap_policy: "error", columns: [] });
+  const e = useEditor("tables", id, { name: "", label: "", description: "", category: "", rule_type: "interval", special_type: "none", allow_gaps: false, allow_overlaps: false, allow_duplicates: false, link_lithology: false, determines_depth: false, overlap_policy: "error", columns: [] });
   const lists = useLoad(() => api.get("/config/lists"), []);
   if (!e.draft) return e.ld.error ? html`<${ErrorBox} error=${e.ld.error} />` : html`<${Loading} />`;
   const d = e.draft; const locked = (d.usedIn || []).length > 0;
@@ -189,6 +189,8 @@ function TableEditor({ id }) {
       <label class="check"><input type="checkbox" checked=${d.allow_gaps} onChange=${(x) => e.set({ allow_gaps: x.target.checked })} />Allow Gaps</label>
       <label class="check"><input type="checkbox" checked=${d.allow_overlaps} onChange=${(x) => e.set({ allow_overlaps: x.target.checked })} />Allow Overlaps</label>
       <label class="check"><input type="checkbox" checked=${d.allow_duplicates} onChange=${(x) => e.set({ allow_duplicates: x.target.checked })} />Allow Duplicates</label>
+      ${d.special_type !== "lithology" && d.rule_type !== "data" && html`<label class="check" title="Every boundary must equal a lithology boundary (warning)"><input type="checkbox" checked=${d.link_lithology} onChange=${(x) => e.set({ link_lithology: x.target.checked })} />Linked to Lithology</label>`}
+      ${d.rule_type !== "data" && html`<label class="check" title="The hole's actual depth is the deepest To/Depth of this table"><input type="checkbox" checked=${d.determines_depth} onChange=${(x) => e.set({ determines_depth: x.target.checked })} />Determines Actual Depth</label>`}
       <${Field} label="When an overlap is entered"><select value=${d.overlap_policy} onChange=${(x) => e.set({ overlap_policy: x.target.value })}>
         <option value="error">Save the row and flag it as an error</option><option value="reject">Reject the row</option></select></${Field}>
       ${!e.isNew && html`<${TableGroups} tableId=${id} />`}`}
@@ -352,11 +354,20 @@ function UserEditor({ id }) {
 
 const EDITORS = { lists: ListEditor, tables: TableEditor, headers: HeaderEditor, activities: ActivityEditor, projects: ProjectEditor, users: UserEditor };
 
+function FeedbackList() {
+  const { data, error, loading } = useLoad(() => api.get("/feedback"), []);
+  return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: "Account" }]} title="Feedback" />
+    <div class="card">${loading && !data ? html`<${Loading} />` : error ? html`<${ErrorBox} error=${error} />` : !data.items.length ? html`<${Empty} title="No Feedback Yet." text="Feedback that users leave appears here." />`
+      : html`<table class="grid"><thead><tr><th>Date</th><th>User</th><th>Feedback</th><th>Page</th></tr></thead>
+      <tbody>${data.items.map((f) => html`<tr key=${f.id}><td>${fmtDateTime(f.createdOn)}</td><td>${f.user}</td><td style="white-space:pre-wrap">${f.text}</td><td class="small muted">${f.page}</td></tr>`)}</tbody></table>`}</div></div>`;
+}
+
 export function SettingsRouter({ path, query = {} }) {
   const parts = path.split("/").filter(Boolean); // configuration, kind, id
   const kind = parts[1], id = parts[2];
   if (!kind) return html`<${Cards} />`;
   if (kind === "ai") return html`<${AiSettings} />`;
+  if (kind === "feedback") return html`<${FeedbackList} />`;
   if (kind === "sampling") return html`<${SamplingSettings} tab=${query.tab || "analytes"} />`;
   if (kind === "validations") return id ? html`<${ValidationEditor} key=${id} id=${id} />` : html`<${ValidationsList} />`;
   if (!KINDS[kind]) return html`<div class="page-body"><${Empty} icon="alert" title="Page not found" /></div>`;

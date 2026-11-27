@@ -43,7 +43,7 @@ function Login({ onLogin }) {
 function Feedback({ onClose }) {
   const [text, setText] = useState("");
   return html`<${Modal} title="Leave Feedback" icon="msg" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button>
-    <button class="btn primary" disabled=${!text.trim()} onClick=${() => { onClose(); toast("Thanks — your feedback was recorded."); }}>Send</button>`}>
+    <button class="btn primary" disabled=${!text.trim()} onClick=${() => api.post("/feedback", { text, page: location.hash }).then(() => { onClose(); toast("Thanks — your feedback was recorded."); }, toastError)}>Send</button>`}>
     <${Field} label="What should we improve?"><textarea rows="5" value=${text} onInput=${(e) => setText(e.target.value)} /></${Field}>
   </${Modal}>`;
 }

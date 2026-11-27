@@ -43,6 +43,7 @@ def serialize_table(t: dict) -> dict:
             "special_type": t["special_type"], "allow_gaps": bool(t["allow_gaps"]),
             "allow_overlaps": bool(t["allow_overlaps"]), "allow_duplicates": bool(t["allow_duplicates"]),
             "overlap_policy": t["overlap_policy"], "columns": loads(t["columns"], []),
+            "link_lithology": bool(t.get("link_lithology")), "determines_depth": bool(t.get("determines_depth")),
             "created_at": t["created_at"], "updated_at": t["updated_at"]}
 
 
@@ -180,6 +181,7 @@ def serialize_hole(db: Session, h: dict, *, activity_name: str | None = None, he
             "holeNumber": h["hole_number"], "status": h["status"], "state": h["state"],
             "headerValues": loads(h["header_values"], {}), "version": h["version"],
             "assignedTo": ({"id": h.get("assigned_to"), "name": user_name(db, h.get("assigned_to"))} if h.get("assigned_to") else None),
+            "actualDepth": (lambda d: None if d is None else V.fmt(d))(actual_depth(db, h)),
             "progress": table_progress(db, h, header),
             "createdBy": user_name(db, h["created_by"]), "createdOn": h["created_at"],
             "modifiedBy": user_name(db, h["updated_by"]), "modifiedOn": h["updated_at"]}
@@ -213,7 +215,80 @@ def evaluate_table(db: Session, hole_id: str, table: dict, rows: list[dict] | No
     issues = V.validate_rows(table, rin, list_values_map(db))
     for rid, lst in rule_issues.items():
         issues.setdefault(rid, []).extend(lst)
+    if hole and table.get("rule_type") in ("interval", "depth"):
+        _depth_and_litho_rules(db, hole, table, rin, issues)
     return rin, issues
+
+
+def _activity_tables(db: Session, activity_id: str) -> list[dict]:
+    a = db.one("SELECT table_ids FROM activities WHERE id = ?", [activity_id])
+    out = []
+    for tid in loads(a["table_ids"], []) if a else []:
+        t = db.one("SELECT * FROM table_defs WHERE id = ?", [tid])
+        if t:
+            out.append(serialize_table(t))
+    return out
+
+
+def actual_depth(db: Session, hole: dict, tables: list[dict] | None = None):
+    """BR-HOLE-08: max To (or Depth) of the activity's table that 'determines actual depth'; None if none."""
+    best = None
+    for t in tables if tables is not None else _activity_tables(db, hole["activity_id"]):
+        if not t.get("determines_depth"):
+            continue
+        col = "depth_to" if t["rule_type"] == "interval" else "depth_from"
+        for r in db.all(f"SELECT {col} AS d FROM table_rows WHERE hole_id = ? AND table_id = ?", [hole["id"], t["id"]]):
+            try:
+                v = V.to_decimal(r["d"])
+            except ValueError:
+                continue
+            if v is not None and (best is None or v > best):
+                best = v
+    return best
+
+
+def _depth_and_litho_rules(db: Session, hole: dict, table: dict, rin: list, issues: dict) -> None:
+    tables = _activity_tables(db, hole["activity_id"])
+    # BR-INT-02 (warning): To ≤ actual depth, or the activity's target depth when there is no actual depth
+    limit = None if table.get("determines_depth") else actual_depth(db, hole, tables)
+    if limit is None:
+        a = db.one("SELECT target_depth FROM activities WHERE id = ?", [hole["activity_id"]])
+        try:
+            limit = V.to_decimal(a["target_depth"]) if a else None
+        except ValueError:
+            limit = None
+    field = "to" if table["rule_type"] == "interval" else "from"
+    if limit is not None:
+        for r in rin:
+            try:
+                v = V.to_decimal(r.depth_to if field == "to" else r.depth_from)
+            except ValueError:
+                continue
+            if v is not None and v > limit:
+                issues.setdefault(r.id, []).append(V.Issue(field, "BEYOND_DEPTH", f"{'To' if field == 'to' else 'Depth'} is greater than the hole depth ({V.fmt(limit)}).",
+                                                           V.WARNING, "BR-INT-02"))
+    # BR-INT-07 (warning): boundaries of a table linked to lithology must be lithology boundaries
+    if table.get("link_lithology") and table.get("special_type") != "lithology":
+        lith = next((t for t in tables if t["special_type"] == "lithology"), None)
+        if lith:
+            bounds = set()
+            for r in db.all("SELECT depth_from, depth_to FROM table_rows WHERE hole_id = ? AND table_id = ?", [hole["id"], lith["id"]]):
+                for x in (r["depth_from"], r["depth_to"]):
+                    try:
+                        d = V.to_decimal(x)
+                    except ValueError:
+                        d = None
+                    if d is not None:
+                        bounds.add(d)
+            for r in rin:
+                for f, raw in (("from", r.depth_from), ("to", r.depth_to if table["rule_type"] == "interval" else None)):
+                    try:
+                        d = V.to_decimal(raw)
+                    except ValueError:
+                        continue
+                    if d is not None and d not in bounds:
+                        issues.setdefault(r.id, []).append(V.Issue(f, "NOT_LITHO_BOUNDARY", f"{'From' if f == 'from' else 'To'} {V.fmt(d)} is not a lithology boundary.",
+                                                                   V.WARNING, "BR-INT-07"))
 
 
 def table_state(db: Session, hole_id: str, table: dict) -> dict:

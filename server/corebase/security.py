@@ -38,12 +38,31 @@ def make_token(user_id: str, token_version: int = 0) -> str:
     return jwt.encode(payload, cfg["SECRET_KEY"], algorithm="HS256")
 
 
+DOWNLOAD_TTL = 60
+
+
+def make_download_token(user: dict, path: str) -> str:
+    payload = {"sub": user["id"], "tv": int(user.get("token_version") or 0), "dl": path, "exp": int(time.time()) + DOWNLOAD_TTL}
+    return jwt.encode(payload, current_app.config["SECRET_KEY"], algorithm="HS256")
+
+
+def _user_from_download_token(tok: str) -> dict | None:
+    try:
+        payload = jwt.decode(tok, current_app.config["SECRET_KEY"], algorithms=["HS256"])
+    except jwt.PyJWTError:
+        return None
+    if payload.get("dl") != request.path or not isinstance(payload.get("sub"), str):
+        return None
+    user = g.db.one("SELECT * FROM users WHERE id = ? AND active = 1", [payload["sub"]])
+    return user if user and int(payload.get("tv", 0)) == int(user.get("token_version") or 0) else None
+
+
 def _user_from_token() -> dict | None:
     auth = request.headers.get("Authorization", "")
     token = auth[7:] if auth.startswith("Bearer ") else None
-    # ?access_token= only for plain GET downloads opened by the browser (file, CSV export links)
-    if token is None and request.method == "GET" and (request.path.startswith("/api/files/") or request.path.endswith((".csv", "/export"))):
-        token = request.args.get("access_token")
+    # B24: browser-opened downloads carry a short-lived, single-path ?dl= token, never the session JWT
+    if token is None and request.method == "GET" and request.args.get("dl"):
+        return _user_from_download_token(request.args["dl"])
     if not token:
         return None
     if token.startswith("cbt_"):  # personal API token

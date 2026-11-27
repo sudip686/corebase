@@ -1,6 +1,6 @@
 // SCR-05 Hole header + SCR-07 interval/depth/data table grid (AG Grid Community).
 import { html, useState, useEffect, useRef, useCallback, api, useLoad, Loading, ErrorBox, Icon, PageHead, Panel, Section, Menu, Modal, Field,
-  TypedDelete, navigate, toast, toastError, STATUS, STATE, fileUrl } from "../lib.js";
+  TypedDelete, navigate, toast, toastError, STATUS, STATE, downloadFile } from "../lib.js";
 import { CoordinatesForm } from "./coords.js";
 import { AssaySheet } from "./sampling.js";
 import { ChangeState, RenameHole, ExportOptions, exportHoles, HoleProperties, CloneHole } from "./drillholes.js";
@@ -26,7 +26,7 @@ function HeaderField({ def, value, issues, lists, disabled, onCommit, file, hole
   } else if (def.type === "date") {
     input = html`<input type="date" ...${common} value=${local} onInput=${(e) => setLocal(e.target.value)} onChange=${(e) => commit(e.target.value)} onBlur=${(e) => commit(e.target.value)} />`;
   } else if (def.type === "file") {
-    input = html`<div class="row">${file ? html`<a href=${fileUrl(file.id)}><${Icon} name="file" size="14" /> ${file.filename}</a>
+    input = html`<div class="row">${file ? html`<a onClick=${() => downloadFile(file.id)}><${Icon} name="file" size="14" /> ${file.filename}</a>
         ${!disabled && html`<button class="iconbtn" aria-label="Remove file" onClick=${() => onFile(def.id, null)}><${Icon} name="x" size="14" /></button>`}`
       : html`<button class="btn" disabled=${disabled} onClick=${() => pick.current.click()}><${Icon} name="upload" />Add file(s)</button>`}
       <input type="file" hidden ref=${pick} onChange=${(e) => e.target.files[0] && onFile(def.id, e.target.files[0])} /></div>`;
@@ -293,7 +293,7 @@ function TableView({ hole, table, editable, reason, panel }) {
           <button class="iconbtn" title="Create Rows" aria-label="Create Rows" disabled=${!editable || table.rule_type !== "interval"} onClick=${() => setModal("create")}><${Icon} name="rows" /></button>
           <button class="iconbtn" title="Copy Rows" aria-label="Copy Rows" disabled=${!editable || !isInterval} onClick=${() => setModal("copy")}><${Icon} name="copy" /></button>
           <button class="iconbtn" title="Jump to Depth" aria-label="Jump to Depth" disabled=${table.rule_type === "data"} onClick=${() => setModal("jump")}><${Icon} name="jump" /></button></div></${Section}>
-      <${Section} title="Table Validations"><dl><dt>Linked to Litho</dt><dd>${yes(table.special_type === "lithology")}</dd><dt>Allow Gaps</dt><dd>${yes(table.allow_gaps)}</dd>
+      <${Section} title="Table Validations"><dl><dt>Linked to Litho</dt><dd>${yes(table.link_lithology)}</dd><dt>Determines Actual Depth</dt><dd>${yes(table.determines_depth)}</dd><dt>Allow Gaps</dt><dd>${yes(table.allow_gaps)}</dd>
         <dt>Allow Overlaps</dt><dd>${yes(table.allow_overlaps)}</dd><dt>Allow Duplicates</dt><dd>${yes(table.allow_duplicates)}</dd>
         <dt>Errors</dt><dd class=${sum.errors ? "req" : ""}>${sum.errors}</dd><dt>Warnings</dt><dd>${sum.warnings}</dd></dl></${Section}>
     </${Panel}>

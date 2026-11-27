@@ -32,7 +32,13 @@ api.post = (u, b, o) => api("POST", u, b ?? {}, o);
 api.put = (u, b) => api("PUT", u, b ?? {});
 api.patch = (u, b) => api("PATCH", u, b ?? {});
 api.del = (u) => api("DELETE", u);
-export const fileUrl = (id) => `/api/files/${id}?access_token=${encodeURIComponent(session.token || "")}`;
+export const fileUrl = (id) => `/api/files/${id}`;
+// B24: downloads use a 60-second token bound to the path instead of the session JWT in the URL
+export async function download(path) {
+  try { const { token } = await api.post("/download-token", { path }); window.location.href = `${path}?dl=${encodeURIComponent(token)}`; }
+  catch (e) { toastError(e); }
+}
+export const downloadFile = (id) => download(fileUrl(id));
 
 // ------------------------------------------------------------------ tiny event bus
 const subs = new Set();

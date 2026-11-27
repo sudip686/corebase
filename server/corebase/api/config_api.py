@@ -267,7 +267,7 @@ def _table_fields(d: dict) -> dict:
         out["rule_type"] = d["rule_type"]
     if "special_type" in d:
         out["special_type"] = d["special_type"] if d["special_type"] in ("none", "lithology", "survey", "samples") else "none"
-    for k in ("allow_gaps", "allow_overlaps", "allow_duplicates"):
+    for k in ("allow_gaps", "allow_overlaps", "allow_duplicates", "link_lithology", "determines_depth"):
         if k in d:
             out[k] = 1 if d[k] else 0
     if "overlap_policy" in d:

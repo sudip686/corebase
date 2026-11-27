@@ -41,3 +41,14 @@ def change_password():
     tv = int(g.user.get("token_version") or 0) + 1
     g.db.update("users", g.user["id"], {"password_hash": hash_password(new), "token_version": tv})
     return jsonify(ok=True, token=make_token(g.user["id"], tv))  # other sessions are signed out
+
+
+@bp.post("/download-token")
+@login_required
+def download_token():
+    """B24: a 60-second token valid for one GET download path (files, CSV exports)."""
+    path = str((request.get_json(silent=True) or {}).get("path") or "")
+    if not path.startswith("/api/") or "?" in path or ".." in path:
+        raise ApiError(422, "INVALID", "Give the download path.")
+    from ..security import make_download_token
+    return jsonify(token=make_download_token(g.user, path))

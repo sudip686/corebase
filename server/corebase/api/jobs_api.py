@@ -191,7 +191,11 @@ def list_jobs():
         sql += " WHERE created_by = ?"
         params.append(g.user["id"])
     rows = g.db.all(sql + " ORDER BY created_at DESC", params)
-    return jsonify(items=[job_dict(j) for j in rows[(page - 1) * size: page * size]], total=len(rows),
+    q = (request.args.get("q") or "").strip().lower()   # B15: server-side search
+    if q:
+        rows = [j for j in rows if q in f"{j['name']} {j['type']} {j.get('error_summary') or ''}".lower()]
+    pnames = {p["id"]: p["name"] for p in g.db.all("SELECT id, name FROM projects")}
+    return jsonify(items=[job_dict(j) | {"projectName": pnames.get(j["project_id"], "")} for j in rows[(page - 1) * size: page * size]], total=len(rows),
                    page=page, size=size)
 
 

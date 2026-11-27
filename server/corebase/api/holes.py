@@ -68,6 +68,9 @@ def create_hole(project: dict, activity: dict, number: str | None, values: dict 
     return h
 
 
+STATUS_ORDER = {"new": 0, "in_progress": 1, "complete": 2, "reviewed": 3, "approved": 4}
+
+
 @bp.get("/projects/<pid>/holes")
 @login_required
 def list_holes(pid: str):
@@ -95,16 +98,29 @@ def list_holes(pid: str):
             raise ApiError(422, "INVALID", "Filters must be JSON.") from None
         rows = [h for h in rows if all(_match(h, f) for f in flt)]
     total = len(rows)
-    rows = rows[(page - 1) * size: page * size]
     names = {a["id"]: a["name"] for a in g.db.all("SELECT id, name FROM activities")}
     headers: dict = {}
-    items = []
-    for h in rows:
+
+    def hdr(h):
         if h["activity_id"] not in headers:
             a = g.db.one("SELECT header_id FROM activities WHERE id = ?", [h["activity_id"]])
             headers[h["activity_id"]] = header_def(g.db, a["header_id"] if a else None) or {"fields": []}
-        items.append(serialize_hole(g.db, h, activity_name=names.get(h["activity_id"], ""),
-                                    header=headers[h["activity_id"]]))
+        return headers[h["activity_id"]]
+    # B10: sorting applies to the whole result, before paging
+    key, desc = request.args.get("sort") or "holeNumber", request.args.get("dir") == "desc"
+    unames = {u["id"]: u["name"] for u in g.db.all("SELECT id, name FROM users")}
+    from ..services import table_progress
+    keyf = {"holeNumber": lambda h: h["hole_number"].lower(), "activity": lambda h: names.get(h["activity_id"], "").lower(),
+            "assignedTo": lambda h: unames.get(h.get("assigned_to"), "").lower(), "status": lambda h: STATUS_ORDER.get(h["status"], 9),
+            "createdOn": lambda h: h["created_at"] or "", "modifiedOn": lambda h: h["updated_at"] or "",
+            "progress": lambda h: table_progress(g.db, h, hdr(h))}.get(key)
+    if keyf is None:
+        raise ApiError(422, "INVALID", "Unknown sort column.")
+    rows.sort(key=lambda h: (keyf(h), h["hole_number"].lower()), reverse=desc)
+    rows = rows[(page - 1) * size: page * size]
+    items = []
+    for h in rows:
+        items.append(serialize_hole(g.db, h, activity_name=names.get(h["activity_id"], ""), header=hdr(h)))
     return jsonify(items=items, total=total, page=page, size=size)
 
 

@@ -6,7 +6,7 @@ from flask import Blueprint, g, jsonify, request
 
 from ..db import new_id, now
 from ..errors import ApiError
-from ..security import admin_required, hash_password
+from ..security import admin_required, hash_password, login_required
 
 bp = Blueprint("users", __name__)
 
@@ -75,3 +75,24 @@ def update_user(uid: str):
     if upd:
         g.db.update("users", uid, upd)
     return jsonify(user_dict(g.db.one("SELECT * FROM users WHERE id = ?", [uid])))
+
+
+# ---------------------------------------------------------------- feedback (B18)
+@bp.post("/feedback")
+@login_required
+def leave_feedback():
+    d = request.get_json(silent=True) or {}
+    text = str(d.get("text") or "").strip()
+    if not text:
+        raise ApiError(422, "INVALID", "Write some feedback first.")
+    g.db.insert("feedback", {"id": new_id(), "user_id": g.user["id"], "user_name": g.user["name"], "text": text[:5000],
+                             "page": str(d.get("page") or "")[:300], "created_at": now()})
+    return jsonify(ok=True), 201
+
+
+@bp.get("/feedback")
+@admin_required
+def list_feedback():
+    rows = g.db.all("SELECT * FROM feedback ORDER BY created_at DESC")
+    return jsonify(items=[{"id": r["id"], "user": r["user_name"], "text": r["text"], "page": r["page"] or "",
+                           "createdOn": r["created_at"]} for r in rows])

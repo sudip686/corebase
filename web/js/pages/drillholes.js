@@ -2,7 +2,7 @@
 import { MapView } from "./coords.js";
 import { DispatchList } from "./sampling.js";
 import { html, useState, useEffect, useRef, api, useLoad, Loading, ErrorBox, Icon, Pager, Search, PageHead, Panel, Section, Menu, Modal, Field,
-  TypedDelete, Empty, fmtDate, fmtDateTime, initials, navigate, toast, toastError, STATUS, STATE, fileUrl, useSort, sortBy } from "../lib.js";
+  TypedDelete, Empty, fmtDate, fmtDateTime, initials, navigate, toast, toastError, STATUS, STATE, useSort } from "../lib.js";
 
 export async function watchJob(job, label) {
   // MX: no automatic download — the toast points to the Jobs page, where the file is downloaded (OBS-070)
@@ -265,9 +265,11 @@ export function DrillHolesPage({ projectId, user, tab = "holes" }) {
   const [sel, setSel] = useState([]); const [focus, setFocus] = useState(null); const [panel, setPanel] = useState(true);
   const [modal, setModal] = useState(null);
   useEffect(() => { const t = setTimeout(() => { setQd(q); setPage(1); }, 250); return () => clearTimeout(t); }, [q]);
-  const holes = useLoad(() => api.get(`/projects/${projectId}/holes?q=${encodeURIComponent(qd)}&page=${page}&size=${size}&activityId=${filters.activityId}&states=${filters.states.join(",")}&filters=${encodeURIComponent(JSON.stringify((filters.extra || []).filter((x) => x.op || (x.value !== "" && x.value != null))))}`),
-    [projectId, qd, page, size, filters]);
   const [sort, th] = useSort("holeNumber");
+  // B10: the server sorts the whole register; B16: selection is cleared whenever the visible set changes
+  const holes = useLoad(() => api.get(`/projects/${projectId}/holes?q=${encodeURIComponent(qd)}&page=${page}&size=${size}&activityId=${filters.activityId}&states=${filters.states.join(",")}&sort=${sort.key}&dir=${sort.dir}&filters=${encodeURIComponent(JSON.stringify((filters.extra || []).filter((x) => x.op || (x.value !== "" && x.value != null))))}`),
+    [projectId, qd, page, size, filters, sort.key, sort.dir]);
+  useEffect(() => setSel([]), [projectId, qd, page, size, filters, sort.key, sort.dir]);
   if (proj.loading && !proj.data) return html`<${Loading} />`;
   if (proj.error) return html`<div class="page-body"><${ErrorBox} error=${proj.error} /></div>`;
   const project = proj.data; const canEdit = project.role !== "reader";
@@ -301,12 +303,12 @@ export function DrillHolesPage({ projectId, user, tab = "holes" }) {
       <button class="btn" disabled=${sel.length !== 1 || !canEdit} onClick=${() => setModal({ type: "clone", hole: selected[0] })}><${Icon} name="copy" />Clone</button>
       <button class="btn" disabled=${sel.length !== 1 || !canEdit} onClick=${() => setModal({ type: "delete", hole: selected[0] })}><${Icon} name="trash" />Delete</button></div>`}
     <div class="card">${holes.error ? html`<${ErrorBox} error=${holes.error} />` : !items.length && !holes.loading ?
-      (qd || filters.activityId ? html`<${Empty} title="No Drill Holes Matched Your Search." text="There are no results for the search." />`
+      (qd || filters.activityId || (filters.extra || []).length || filters.states.join(",") !== "active,locked" ? html`<${Empty} title="No Drill Holes Matched Your Search." text="There are no results for the search." />`
         : html`<${Empty} icon="db" title="There Are No Drill Holes in This Project" text="Create some drill holes to get started." />`) :
       html`<table class="grid"><thead><tr>
         <th class="chk"><input type="checkbox" aria-label="Select all" checked=${items.length > 0 && sel.length === items.length} onChange=${(e) => setSel(e.target.checked ? items.map((h) => h.id) : [])} /></th>
-        ${th("holeNumber", "Hole Number")}${th("activityName", "Activity")}<th>Assigned To</th>${th("progress", "Progress")}${th("status", "Status")}${th("createdOn", "Created On")}${th("modifiedOn", "Modified On")}<th class="menu"></th></tr></thead>
-        <tbody>${sortBy(items, sort.key, sort.dir).map((h) => html`<tr class=${focus === h.id ? "sel" : ""} onClick=${() => setFocus(h.id)}>
+        ${th("holeNumber", "Hole Number")}${th("activity", "Activity")}${th("assignedTo", "Assigned To")}${th("progress", "Progress")}${th("status", "Status")}${th("createdOn", "Created On")}${th("modifiedOn", "Modified On")}<th class="menu"></th></tr></thead>
+        <tbody>${items.map((h) => html`<tr key=${h.id} class=${focus === h.id ? "sel" : ""} onClick=${() => setFocus(h.id)}>
           <td class="chk" onClick=${(e) => e.stopPropagation()}><input type="checkbox" aria-label=${"Select " + h.holeNumber} checked=${sel.includes(h.id)} onChange=${(e) => setSel(e.target.checked ? [...sel, h.id] : sel.filter((x) => x !== h.id))} /></td>
           <td><a href=${"#/holes/" + h.id}>${h.holeNumber}</a> ${h.state !== "active" && html`<span class=${"badge " + h.state}>${h.state.toUpperCase()}</span>`}</td>
           <td>${h.activityName}</td><td>${h.assignedTo ? html`<span class="row" title=${h.assignedTo.name}><span class="avatar">${initials(h.assignedTo.name)}</span>${h.assignedTo.name}</span>` : html`<span class="muted">—</span>`}</td>

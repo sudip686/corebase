@@ -84,6 +84,8 @@ CREATE TABLE IF NOT EXISTS export_templates (
   shared INTEGER NOT NULL DEFAULT 1, quoting TEXT NOT NULL DEFAULT 'minimal', date_format TEXT NOT NULL DEFAULT 'iso',
   include_files INTEGER NOT NULL DEFAULT 0, files TEXT NOT NULL DEFAULT '[]', created_by TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS feedback (
+  id TEXT PRIMARY KEY, user_id TEXT, user_name TEXT, text TEXT NOT NULL, page TEXT, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS result_status_history (
   id TEXT PRIMARY KEY, result_id TEXT NOT NULL, dispatch_id TEXT NOT NULL, old_status TEXT, new_status TEXT NOT NULL,
   reason TEXT NOT NULL, changed_by TEXT, changed_at TEXT NOT NULL);
@@ -209,11 +211,22 @@ class Database:
                 if not self._has_column(cur, table, col):
                     cur.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
             conn.commit()
+            # BR-HOLE-01 race guard: two concurrent "New" clicks can't both take the same number.
+            # Best effort: skipped (logged) if legacy data already holds duplicates.
+            try:
+                cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_holes_number ON holes (project_id, activity_id, LOWER(hole_number))")
+                conn.commit()
+            except Exception as e:  # noqa: BLE001
+                conn.rollback()
+                import logging
+                logging.getLogger(__name__).warning("unique hole-number index not created: %s", e)
         finally:
             conn.close()
 
 
 _COLUMNS = [
+    ("table_defs", "link_lithology", "INTEGER"),
+    ("table_defs", "determines_depth", "INTEGER"),
     ("export_templates", "encoding", "TEXT"),
     ("export_templates", "options", "TEXT"),
     ("holes", "assigned_to", "TEXT"),

@@ -137,7 +137,7 @@ def notifications():
     for j in g.db.all("SELECT * FROM jobs WHERE created_by = ? AND status IN ('succeeded', 'failed') ORDER BY finished_at DESC LIMIT 50", [me]):
         items.append({"kind": "job", "text": f"{j['name']}: {'finished' if j['status'] == 'succeeded' else 'failed'}", "date": j["finished_at"] or j["created_at"], "link": "/events?tab=jobs"})
     for e in g.db.all("SELECT * FROM events WHERE verb = 'assigned' AND actor_id != ? ORDER BY created_at DESC LIMIT 100", [me]):
-        if e["project_id"] in allowed and name in e["description"]:
+        if e["project_id"] in allowed and e["description"].endswith(f" to {name}"):  # B23: exact name, not a substring
             items.append({"kind": "assigned", "text": e["description"], "date": e["created_at"], "link": f"/holes/{e['hole_id']}"})
     items.sort(key=lambda i: i["date"] or "", reverse=True)
     items = items[:50]
