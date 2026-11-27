@@ -10,13 +10,49 @@ from ..services import hole_path, user_name
 from .projects import page_args, visible_projects
 
 bp = Blueprint("posts", __name__)
-VISIBILITY = {"everyone": "Everyone", "admins": "Administrators"}
+VISIBILITY = {"everyone": "Everyone", "admins": "Administrators", "users": "Specific users"}
+
+
+def _viewers(post_id: str) -> list[str]:
+    return [r["user_id"] for r in g.db.all("SELECT user_id FROM post_viewers WHERE post_id = ?", [post_id])]
 
 
 def _can_see(p: dict, allowed: set[str]) -> bool:
     if p["visibility"] == "admins" and not g.user["is_admin"] and p["author_id"] != g.user["id"]:
         return False
+    if p["visibility"] == "users" and not g.user["is_admin"] and p["author_id"] != g.user["id"] \
+            and g.user["id"] not in _viewers(p["parent_id"] or p["id"]):
+        return False   # OBS-072 Visible By: specific users
     return not p["project_id"] or p["project_id"] in allowed
+
+
+def _user_can_access(user: dict, project_id: str | None, hole: dict | None) -> bool:
+    """OBS-072 note: users with no access to the linked object are removed from the Visible By list."""
+    if not project_id or user["is_admin"]:
+        return True
+    if g.db.one("SELECT 1 AS x FROM project_members WHERE project_id = ? AND user_id = ?", [project_id, user["id"]]):
+        return True
+    q = "SELECT 1 AS x FROM project_activity_members WHERE project_id = ? AND user_id = ?"
+    args = [project_id, user["id"]]
+    if hole:
+        q += " AND activity_id = ?"
+        args.append(hole["activity_id"])
+    return bool(g.db.one(q, args))
+
+
+@bp.get("/posts/audience")
+@login_required
+def audience():
+    """Users the current user can pick for "Visible By" (active users with access to the linked object)."""
+    project_id, hole = request.args.get("projectId") or None, None
+    if request.args.get("holeId"):
+        hole, _ = require_hole(request.args["holeId"])
+        project_id = hole["project_id"]
+    elif project_id:
+        require_project(project_id)
+    users = [u for u in g.db.all("SELECT * FROM users WHERE active = 1 ORDER BY name") if u["id"] != g.user["id"]
+             and _user_can_access(u, project_id, hole)]
+    return jsonify(items=[{"id": u["id"], "name": u["name"]} for u in users])
 
 
 def post_dict(p: dict, replies: list | None = None) -> dict:
@@ -28,7 +64,8 @@ def post_dict(p: dict, replies: list | None = None) -> dict:
         pr = g.db.one("SELECT name FROM projects WHERE id = ?", [p["project_id"]])
         link = {"type": "project", "id": p["project_id"], "label": pr["name"] if pr else "(deleted)"}
     d = {"id": p["id"], "body": p["body"], "author": user_name(g.db, p["author_id"]), "authorId": p["author_id"],
-         "visibility": p["visibility"], "link": link, "parentId": p["parent_id"], "createdOn": p["created_at"],
+         "visibility": p["visibility"], "link": link,
+         "viewers": [{"id": v, "name": user_name(g.db, v)} for v in _viewers(p["id"])] if p["visibility"] == "users" and not p["parent_id"] else [], "parentId": p["parent_id"], "createdOn": p["created_at"],
          "canDelete": bool(g.user["is_admin"]), "canEdit": p["author_id"] == g.user["id"],
          "edited": bool(p.get("edited"))}
     if replies is not None:
@@ -81,11 +118,22 @@ def create_post():
     vis = d.get("visibility", "everyone")
     if vis not in VISIBILITY:
         raise ApiError(422, "INVALID", "Unknown visibility.")
+    viewers: list[str] = []
+    if vis == "users" and not parent:
+        hole_row = g.db.one("SELECT * FROM holes WHERE id = ?", [hole_id]) if hole_id else None
+        for uid in dict.fromkeys(d.get("viewerIds") or []):
+            u = g.db.one("SELECT * FROM users WHERE id = ? AND active = 1", [uid])
+            if u and u["id"] != g.user["id"] and _user_can_access(u, project_id, hole_row):
+                viewers.append(u["id"])
+        if not viewers:
+            raise ApiError(422, "INVALID", "Choose at least one user who can see the linked object.")
     t = now()
     p = {"id": new_id(), "author_id": g.user["id"], "body": body[:5000], "parent_id": parent["id"] if parent else None,
          "project_id": project_id, "hole_id": hole_id, "visibility": parent["visibility"] if parent else vis,
          "created_at": t, "updated_at": t}
     g.db.insert("posts", p)
+    for uid in viewers:
+        g.db.insert("post_viewers", {"post_id": p["id"], "user_id": uid})
     return jsonify(post_dict(p, [] if not parent else None)), 201
 
 
@@ -98,6 +146,7 @@ def delete_post(pid: str):
     if not g.user["is_admin"]:
         raise ApiError(403, "FORBIDDEN", "Posts can be edited but not deleted. An administrator can remove a post.")
     g.db.execute("DELETE FROM posts WHERE parent_id = ?", [pid])
+    g.db.execute("DELETE FROM post_viewers WHERE post_id = ?", [pid])
     g.db.execute("DELETE FROM posts WHERE id = ?", [pid])
     return jsonify(ok=True)
 

@@ -11,7 +11,7 @@ export function toLatLon(c) {
   try { const [lon, lat] = window.proj4(c.grid.proj4, "WGS84", [x, y]); return isFinite(lat) && isFinite(lon) ? [lat, lon] : null; } catch { return null; }
 }
 
-export function MapBox({ points, big }) {
+export function MapBox({ points, big, polygons = [] }) {
   const el = useRef(); const map = useRef();
   useEffect(() => {
     if (!window.L || !el.current) return;
@@ -21,23 +21,26 @@ export function MapBox({ points, big }) {
   }, []);
   useEffect(() => {
     const m = map.current; if (!m) return;
-    m.eachLayer((l) => { if (l instanceof window.L.CircleMarker) m.removeLayer(l); });
+    m.eachLayer((l) => { if (l instanceof window.L.CircleMarker || l instanceof window.L.Polygon) m.removeLayer(l); });
+    polygons.forEach((b) => window.L.polygon(b.points, { color: "#D9480F", weight: 2, fillOpacity: 0.08 }).bindTooltip(b.name).addTo(m));   // project boundaries
     const ll = points.filter((p) => p.latlon);
     ll.forEach((p) => window.L.circleMarker(p.latlon, { radius: 6, color: "#1F6FEB", weight: 2, fillOpacity: 0.8 }).bindTooltip(p.label).addTo(m));
-    if (ll.length === 1) m.setView(ll[0].latlon, 13); else if (ll.length > 1) m.fitBounds(ll.map((p) => p.latlon), { padding: [20, 20] });
-    else m.setView([0, 0], 1);
+    const allPts = [...ll.map((p) => p.latlon), ...polygons.flatMap((b) => b.points)];
+    if (ll.length === 1 && !polygons.length) m.setView(ll[0].latlon, 13); else if (allPts.length > 1) m.fitBounds(allPts, { padding: [20, 20] });
+    else if (allPts.length === 1) m.setView(allPts[0], 13); else m.setView([0, 0], 1);
     setTimeout(() => m.invalidateSize(), 50);
-  }, [JSON.stringify(points)]);
+  }, [JSON.stringify(points), JSON.stringify(polygons)]);
   if (!window.L) return html`<div class="muted small">Map unavailable (map library did not load).</div>`;
   return html`<div ref=${el} class=${"mapbox" + (big ? " big" : "")} role="img" aria-label="Map of drill hole collars"></div>`;
 }
 
 export function MapView({ hole }) {
   const ld = useLoad(() => api.get(`/holes/${hole.id}/coordinates`), [hole.id, hole.version]);
+  const bd = useLoad(() => (hole.projectId ? api.get(`/projects/${hole.projectId}/boundaries`) : Promise.resolve({ items: [] })), [hole.projectId]);
   const ll = toLatLon(ld.data);
   if (ld.loading && !ld.data) return html`<div class="muted small">Loading…</div>`;
   if (!ll) return html`<div class="contents"><div class="muted small">No Coordinates</div><a onClick=${() => navigate(`/holes/${hole.id}?sheet=coordinates`)}>Add Coordinates</a></div>`;
-  return html`<div class="contents"><${MapBox} points=${[{ latlon: ll, label: hole.holeNumber }]} /><div class="small muted">${ld.data.grid.name}: ${ld.data.x}, ${ld.data.y}${ld.data.z ? ", " + ld.data.z : ""}</div></div>`;
+  return html`<div class="contents"><${MapBox} points=${[{ latlon: ll, label: hole.holeNumber }]} polygons=${bd.data?.items || []} /><div class="small muted">${ld.data.grid.name}: ${ld.data.x}, ${ld.data.y}${ld.data.z ? ", " + ld.data.z : ""}</div></div>`;
 }
 
 export function CoordinatesForm({ hole, editable, onSaved }) {

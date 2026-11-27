@@ -48,6 +48,8 @@ def create_import(pid: str):
     activity_id = request.form.get("activityId", "")
     if not g.db.one("SELECT 1 AS x FROM project_activities WHERE project_id = ? AND activity_id = ?", [pid, activity_id]):
         raise ApiError(422, "INVALID", "Choose an activity of this project.")
+    from ..security import require_activity
+    require_activity(pid, activity_id)
     files = request.files.getlist("files")
     if not files:
         raise ApiError(422, "INVALID", "Choose at least one .csv or .xlsx file.")
@@ -97,6 +99,8 @@ def preview_import(pid: str):
     activity_id = request.form.get("activityId", "")
     if not g.db.one("SELECT 1 AS x FROM project_activities WHERE project_id = ? AND activity_id = ?", [pid, activity_id]):
         raise ApiError(422, "INVALID", "Choose an activity of this project.")
+    from ..security import require_activity
+    require_activity(pid, activity_id)
     b = activity_bundle(g.db, activity_id)
     targets = [{"id": "header", "name": b["header"]["name"] or "Header", "kind": "header",
                 "fields": [{"id": f["id"], "name": f["name"], "type": f["type"], "required": f.get("required", False)}

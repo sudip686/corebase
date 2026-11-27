@@ -360,6 +360,44 @@ def _activity_fields(d: dict) -> dict:
     for k in ("auto_increment", "negative_dip_down"):
         if k in d:
             out[k] = 1 if d[k] else 0
+    if "sampling" in d:
+        out["sampling"] = dumps(_clean_sampling(d["sampling"], d.get("table_ids")))
+    return out
+
+
+def _clean_sampling(s, table_ids=None) -> dict:
+    if not isinstance(s, dict):
+        raise ApiError(422, "INVALID", "sampling must be an object.")
+    out: dict = {}
+    for k in ("sampleTypes", "controlTypes"):
+        vals = []
+        for v in s.get(k) or []:
+            v = str(v).strip()[:50]
+            if v and v.lower() not in (x.lower() for x in vals):
+                vals.append(v)
+        out[k] = vals
+    clash = {v.lower() for v in out["sampleTypes"]} & {v.lower() for v in out["controlTypes"]}
+    if clash:
+        raise ApiError(422, "INVALID", f"{sorted(clash)[0]} can't be both a sample type and a control type.")
+    for k in ("primaryFlows", "secondaryFlows"):
+        ids = list(dict.fromkeys(str(x) for x in s.get(k) or []))
+        for wid in ids:
+            if not g.db.one("SELECT id FROM workflows WHERE id = ?", [wid]):
+                raise ApiError(422, "INVALID", "Unknown analysis flow.")
+        out[k] = ids
+    if set(out["primaryFlows"]) & set(out["secondaryFlows"]):
+        raise ApiError(422, "INVALID", "A flow can't be both primary and secondary.")
+    ranked = []
+    for r in s.get("rankedColumns") or []:
+        tid, cid = (r or {}).get("tableId"), (r or {}).get("columnId")
+        t = g.db.one("SELECT columns FROM table_defs WHERE id = ?", [tid or ""])
+        if not t or cid not in {c["id"] for c in loads(t["columns"], [])}:
+            raise ApiError(422, "INVALID", "Ranked columns must be columns of the activity's tables.")
+        if table_ids is not None and tid not in table_ids:
+            raise ApiError(422, "INVALID", "Ranked columns must be columns of the activity's tables.")
+        if {"tableId": tid, "columnId": cid} not in ranked:
+            ranked.append({"tableId": tid, "columnId": cid})
+    out["rankedColumns"] = ranked
     return out
 
 

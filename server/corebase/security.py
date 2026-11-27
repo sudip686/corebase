@@ -88,6 +88,10 @@ def _user_from_token() -> dict | None:
     if not isinstance(payload.get("sub"), str) or "dl" in payload or payload.get("typ") == "dl":
         return None  # C1: download tokens are never session tokens
     user = g.db.one("SELECT * FROM users WHERE id = ? AND active = 1", [payload["sub"]])
+    if user:
+        from .api.users import is_expired
+        if is_expired(user):
+            return None  # BR-ACC-03: an expired subscription ends existing sessions too
     if user and int(payload.get("tv", 0)) != int(user.get("token_version") or 0):
         return None  # password changed or sessions revoked since this token was issued
     return user
@@ -122,10 +126,29 @@ def project_role(project_id: str) -> str | None:
         return "admin"
     m = g.db.one("SELECT role FROM project_members WHERE project_id = ? AND user_id = ?", [project_id, u["id"]])
     if not m:
-        return None
+        # OBS-039: a user assigned only to some activities of the project works on those activities
+        if not g.db.one("SELECT 1 AS x FROM project_activity_members WHERE project_id = ? AND user_id = ?", [project_id, u["id"]]):
+            return None
+        return "reader" if u["user_type"] == "reviewer" else "editor"
     if u["user_type"] == "reviewer":
         return "reader"
     return m["role"]
+
+
+def allowed_activities(project_id: str) -> set[str] | None:
+    """None = every activity of the project (admins and project-level users); otherwise the activities
+    the user is assigned to (OBS-039 Assign/Unassign Users on an activity row)."""
+    u = g.user
+    if u["is_admin"] or g.db.one("SELECT 1 AS x FROM project_members WHERE project_id = ? AND user_id = ?", [project_id, u["id"]]):
+        return None
+    return {r["activity_id"] for r in g.db.all("SELECT activity_id FROM project_activity_members WHERE project_id = ? AND user_id = ?",
+                                                [project_id, u["id"]])}
+
+
+def require_activity(project_id: str, activity_id: str) -> None:
+    allowed = allowed_activities(project_id)
+    if allowed is not None and activity_id not in allowed:
+        raise ApiError(404, "NOT_FOUND", "Not found.")
 
 
 def require_project(project_id: str, level: str = "read") -> dict:
@@ -145,4 +168,5 @@ def require_hole(hole_id: str, level: str = "read") -> tuple[dict, dict]:
     if not hole:
         raise ApiError(404, "NOT_FOUND", "Not found.")
     project = require_project(hole["project_id"], level)
+    require_activity(hole["project_id"], hole["activity_id"])
     return hole, project

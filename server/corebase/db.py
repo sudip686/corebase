@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS project_members (
   project_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL,
   PRIMARY KEY (project_id, user_id));
+CREATE TABLE IF NOT EXISTS project_activity_members (
+  project_id TEXT NOT NULL, activity_id TEXT NOT NULL, user_id TEXT NOT NULL,
+  PRIMARY KEY (project_id, activity_id, user_id));
 CREATE TABLE IF NOT EXISTS project_activities (
   project_id TEXT NOT NULL, activity_id TEXT NOT NULL,
   PRIMARY KEY (project_id, activity_id));
@@ -148,6 +151,7 @@ CREATE TABLE IF NOT EXISTS posts (
   project_id TEXT, hole_id TEXT, visibility TEXT NOT NULL DEFAULT 'everyone',
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_posts_created ON posts (created_at);
+CREATE TABLE IF NOT EXISTS post_viewers (post_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (post_id, user_id));
 CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS ai_log (
   id TEXT PRIMARY KEY, user_id TEXT, question TEXT NOT NULL, answer TEXT, steps TEXT, ms INTEGER,
@@ -225,6 +229,11 @@ class Database:
 
 
 _COLUMNS = [
+    ("activities", "sampling", "TEXT"),
+    ("projects", "thumbnail_file_id", "TEXT"),
+    ("projects", "boundaries", "TEXT"),
+    ("users", "subscription_period", "TEXT"),
+    ("users", "expires_at", "TEXT"),
     ("table_defs", "link_lithology", "INTEGER"),
     ("table_defs", "determines_depth", "INTEGER"),
     ("export_templates", "encoding", "TEXT"),

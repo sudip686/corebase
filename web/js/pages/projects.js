@@ -1,5 +1,5 @@
 // SCR-02 Projects: tiles / list toggle, Show n, pager, search.
-import { html, useState, useEffect, api, useLoad, toastError, Loading, ErrorBox, Icon, Pager, Search, PageHead, Empty, fmtDate, navigate, useSort, sortBy } from "../lib.js";
+import { html, useState, useEffect, api, useLoad, toastError, Loading, ErrorBox, Icon, Pager, Search, PageHead, Empty, fmtDate, navigate, useSort, sortBy , AuthImage } from "../lib.js";
 
 export function ProjectsPage({ user }) {
   const [view, setView] = useState(() => { try { return localStorage.getItem("corebase.pview") || "tiles"; } catch { return "tiles"; } });
@@ -19,8 +19,8 @@ export function ProjectsPage({ user }) {
       <span class="spacer"></span><${Search} value=${q} onInput=${setQ} />
       ${user.isAdmin && html`<button class="btn primary" onClick=${() => navigate("/configuration/projects/new")}><${Icon} name="plus" />New</button>`}</div>
     ${loading && !data ? html`<${Loading} />` : error ? html`<${ErrorBox} error=${error} />` : !data.items.length ? html`<div class="card"><${Empty} title="No Projects Matched Your Search." text="There are no results for the search." /></div>`
-      : view === "tiles" ? html`<div class="tiles">${data.items.map((p) => html`<div class="tile" onClick=${() => navigate(`/projects/${p.id}/drillhole`)}>
-          <div class="thumb"><img src="favicon.svg" alt="" /></div><div class="nm row">${p.name}<span class="spacer"></span>${pinBtn(p)}</div></div>`)}</div>`
+      : view === "tiles" ? html`<div class="tiles">${data.items.map((p) => html`<div class="tile" key=${p.id} onClick=${() => navigate(`/projects/${p.id}/drillhole`)}>
+          <div class="thumb">${p.hasThumbnail ? html`<${AuthImage} path=${`/projects/${p.id}/thumbnail`} version=${p.thumbnailVersion} alt="" />` : html`<img src="favicon.svg" alt="" />`}</div><div class="nm row">${p.name}<span class="spacer"></span>${pinBtn(p)}</div></div>`)}</div>`
       : html`<div class="card"><table class="grid"><thead><tr>${th("name", "Project")}${th("description", "Description")}${th("location", "Location")}${th("lastUpdated", "Last Updated")}</tr></thead>
           <tbody>${data.items.map((p) => html`<tr key=${p.id}><td>${pinBtn(p)}<a href=${`#/projects/${p.id}/drillhole`}>${p.name}</a></td><td>${p.description}</td><td>${p.location}</td><td>${fmtDate(p.lastUpdated)}</td></tr>`)}</tbody></table></div>`}
   </div>`;

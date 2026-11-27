@@ -403,6 +403,16 @@ def create_dispatch(pid):
     d = request.get_json(silent=True) or {}
     if not g.db.one("SELECT id FROM workflows WHERE id = ?", [d.get("workflowId")]):
         raise ApiError(422, "INVALID", "Choose an analysis workflow.")
+    # OBS-034: when an activity lists its sample analysis flows, dispatches of its holes must use one of them
+    from ..services import activity_sampling
+    for hid in d.get("holeIds") or []:
+        h = g.db.one("SELECT activity_id FROM holes WHERE id = ? AND project_id = ?", [hid, pid])
+        a = g.db.one("SELECT name, sampling FROM activities WHERE id = ?", [h["activity_id"]]) if h else None
+        if a:
+            sm = activity_sampling(a)
+            flows = sm["primaryFlows"] + sm["secondaryFlows"]
+            if flows and d["workflowId"] not in flows:
+                raise ApiError(422, "WORKFLOW_NOT_IN_ACTIVITY", f"This analysis workflow isn't one of the sample analysis flows of {a['name']}.")
     used = dispatched_ids(pid)
     wanted = set(d.get("sampleIds") or [])
     samples = [s for s in project_samples(pid, d.get("holeIds")) if s["sampleId"] not in used

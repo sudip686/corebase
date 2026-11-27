@@ -64,7 +64,18 @@ def serialize_activity(a: dict) -> dict:
             "header_id": a["header_id"], "table_ids": loads(a["table_ids"], []),
             "auto_increment": bool(a["auto_increment"]), "prefix": a["prefix"],
             "next_number": a["next_number"], "negative_dip_down": bool(a["negative_dip_down"]),
+            "sampling": activity_sampling(a),
             "created_at": a["created_at"], "updated_at": a["updated_at"]}
+
+
+SAMPLING_KEYS = ("sampleTypes", "controlTypes", "primaryFlows", "secondaryFlows", "rankedColumns")
+
+
+def activity_sampling(a: dict) -> dict:
+    """OBS-034 Sampling section: Sample Types, Control Sample Types, Primary / Secondary Sample Analysis
+    Flows (workflow ids) and Ranked Columns ([{tableId, columnId}])."""
+    s = loads(a.get("sampling"), {}) if a.get("sampling") else {}
+    return {k: s.get(k) or [] for k in SAMPLING_KEYS}
 
 
 def table_access(db: Session, user: dict | None, table_id: str) -> str | None:
@@ -217,7 +228,27 @@ def evaluate_table(db: Session, hole_id: str, table: dict, rows: list[dict] | No
         issues.setdefault(rid, []).extend(lst)
     if hole and table.get("rule_type") in ("interval", "depth"):
         _depth_and_litho_rules(db, hole, table, rin, issues)
+    if hole and table.get("special_type") == "samples":
+        _sample_type_rule(db, hole, table, rin, issues)
     return rin, issues
+
+
+def _sample_type_rule(db: Session, hole: dict, table: dict, rin: list, issues: dict) -> None:
+    """Warning when a sample's type isn't one of the activity's Sample Types / Control Sample Types (OBS-034)."""
+    a = db.one("SELECT sampling FROM activities WHERE id = ?", [hole["activity_id"]])
+    sm = activity_sampling(a or {})
+    allowed = {v.lower() for v in sm["sampleTypes"] + sm["controlTypes"]}
+    if not allowed:
+        return
+    from .api.sampling import _sample_columns
+    col = _sample_columns(table)["type"]
+    if not col:
+        return
+    for r in rin:
+        v = str(r.vals.get(col) or "").strip()
+        if v and v.lower() not in allowed:
+            issues.setdefault(r.id, []).append(V.Issue(col, "SAMPLE_TYPE_NOT_SET_UP",
+                                                       f"{v} is not a sample or control type of this activity.", V.WARNING, "BR-SMP-TYPE"))
 
 
 def _activity_tables(db: Session, activity_id: str) -> list[dict]:

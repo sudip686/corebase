@@ -87,6 +87,13 @@ def list_holes(pid: str):
     if activity:
         sql += " AND activity_id = ?"
         params.append(activity)
+    from ..security import allowed_activities
+    allowed = allowed_activities(pid)
+    if allowed is not None:   # OBS-039: activity-level users see only their activities' holes
+        if not allowed:
+            return jsonify(items=[], total=0, page=page, size=size)
+        sql += f" AND activity_id IN ({','.join('?' for _ in allowed)})"
+        params += sorted(allowed)
     if states:
         sql += f" AND state IN ({','.join('?' for _ in states)})"
         params += states
@@ -191,6 +198,8 @@ def new_hole(pid: str):
     project = require_project(pid, "edit")
     d = request.get_json(silent=True) or {}
     activity = _activity_in_project(pid, d.get("activityId", ""))
+    from ..security import require_activity
+    require_activity(pid, activity["id"])
     h = create_hole(project, activity, d.get("holeNumber"))
     return jsonify(serialize_hole(g.db, h)), 201
 

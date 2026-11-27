@@ -1,6 +1,6 @@
 // SCR-01 Home: Recent Projects, Recent Events timeline, Recent Posts.
 import { PostComposer, PostList } from "./posts.js";
-import { html, useState, api, useLoad, Loading, ErrorBox, Icon, fmtDate, fmtTime, navigate, toast } from "../lib.js";
+import { html, useState, api, useLoad, Loading, ErrorBox, Icon, fmtDate, fmtTime, navigate, toast , AuthImage } from "../lib.js";
 
 export function EventTimeline({ events }) {
   if (!events.length) return html`<div class="muted small" style="padding:12px">No events yet.</div>`;
@@ -26,7 +26,7 @@ export function HomePage() {
     <div style="display:flex;flex-direction:column;gap:16px">
       <div class="card"><div class="card-title">Recent Projects<a href="#/projects">All Projects</a></div>
         <div class="card-body"><div class="tiles">${data.recentProjects.length ? data.recentProjects.map((p) => html`
-          <div class="tile" key=${p.id} onClick=${() => navigate(`/projects/${p.id}/drillhole`)}><div class="thumb"><img src="favicon.svg" alt="" /></div><div class="nm">${p.name}</div></div>`)
+          <div class="tile" key=${p.id} onClick=${() => navigate(`/projects/${p.id}/drillhole`)}><div class="thumb">${p.hasThumbnail ? html`<${AuthImage} path=${`/projects/${p.id}/thumbnail`} version=${p.thumbnailVersion} alt="" />` : html`<img src="favicon.svg" alt="" />`}</div><div class="nm">${p.name}</div></div>`)
           : html`<div class="muted">No projects yet.</div>`}</div></div></div>
       <div class="card"><div class="card-title">Recent Events<a href="#/events">All Events</a></div>
         <div class="card-body"><${EventTimeline} events=${data.recentEvents.slice(0, shown)} />

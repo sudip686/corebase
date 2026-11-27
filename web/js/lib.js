@@ -270,3 +270,15 @@ export function downloadCsv(name, rows) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
+
+// Authenticated image (project thumbnails): fetched with the session header, shown from a blob URL
+export function AuthImage({ path, alt, cls = "", version = "" }) {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    let url = "", live = true;
+    fetch(`/api${path}`, { headers: session.token ? { Authorization: `Bearer ${session.token}` } : {} })
+      .then((r) => (r.ok ? r.blob() : null)).then((b) => { if (b && live) { url = URL.createObjectURL(b); setSrc(url); } }).catch(() => {});
+    return () => { live = false; if (url) URL.revokeObjectURL(url); };
+  }, [path, version]);
+  return src ? html`<img class=${cls} src=${src} alt=${alt} />` : html`<div class=${cls + " thumb-empty"} aria-hidden="true"></div>`;
+}

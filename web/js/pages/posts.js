@@ -1,5 +1,5 @@
 // Posts: composer (Visible By, Link to Object), list with replies. Used on Home and Events → Posts.
-import { html, useState, api, useLoad, Icon, Modal, Field, Pager, Search, Empty, ErrorBox, Loading, fmtDateTime, initials, toast, toastError } from "../lib.js";
+import { html, useState, useEffect, api, useLoad, Icon, Modal, Field, Pager, Search, Empty, ErrorBox, Loading, fmtDateTime, initials, toast, toastError } from "../lib.js";
 
 function LinkObject({ onClose, onLink }) {
   const projects = useLoad(() => api.get("/projects?size=100"), []);
@@ -18,20 +18,28 @@ function LinkObject({ onClose, onLink }) {
 export function PostComposer({ onPosted, startOpen = false, parentId, compact }) {
   const [open, setOpen] = useState(startOpen); const [body, setBody] = useState(""); const [vis, setVis] = useState("everyone");
   const [link, setLink] = useState(null); const [linking, setLinking] = useState(false); const [busy, setBusy] = useState(false);
-  const reset = () => { setBody(""); setLink(null); setVis("everyone"); setOpen(startOpen); };
+  const [viewers, setViewers] = useState([]); const [pick, setPick] = useState("");
+  const aud = useLoad(() => (vis === "users" ? api.get(`/posts/audience?projectId=${link?.projectId || ""}&holeId=${link?.holeId || ""}`) : Promise.resolve({ items: [] })), [vis, link?.projectId, link?.holeId]);
+  // OBS-072 note: users without access to the linked object drop out of "Visible By"
+  useEffect(() => { if (aud.data) setViewers((v) => v.filter((id) => aud.data.items.some((u) => u.id === id))); }, [aud.data]);
+  const reset = () => { setBody(""); setLink(null); setVis("everyone"); setViewers([]); setOpen(startOpen); };
   const post = async () => {
     setBusy(true);
-    try { const p = await api.post("/posts", { body, visibility: vis, parentId, holeId: link?.holeId, projectId: link?.projectId }); reset(); onPosted?.(p); }
+    try { const p = await api.post("/posts", { body, visibility: vis, viewerIds: vis === "users" ? viewers : undefined, parentId, holeId: link?.holeId, projectId: link?.projectId }); reset(); onPosted?.(p); }
     catch (e) { toastError(e); } finally { setBusy(false); }
   };
   if (!open) return html`<button class="btn primary full" onClick=${() => setOpen(true)}><${Icon} name="plus" />New</button>`;
   return html`<div style="display:flex;flex-direction:column;gap:6px">
     <textarea rows=${compact ? 2 : 3} placeholder=${parentId ? "Reply" : "Post a Comment"} aria-label=${parentId ? "Reply" : "Post a Comment"} value=${body} onInput=${(e) => setBody(e.target.value)} autofocus />
     ${!parentId && html`<div class="row small">
-      <select aria-label="Visible By" value=${vis} onChange=${(e) => setVis(e.target.value)}><option value="everyone">Visible By: Everyone</option><option value="admins">Visible By: Administrators</option></select>
+      <select aria-label="Visible By" value=${vis} onChange=${(e) => setVis(e.target.value)}><option value="everyone">Visible By: Everyone</option><option value="admins">Visible By: Administrators</option><option value="users">Visible By: Specific users</option></select>
       ${link ? html`<span class="muted">${link.label}</span><button class="iconbtn" aria-label="Remove link" onClick=${() => setLink(null)}><${Icon} name="x" size="12" /></button>`
         : html`<a onClick=${() => setLinking(true)}>Link to Object</a>`}</div>`}
-    <div class="row"><span class="spacer"></span><button class="btn text" onClick=${reset}>Cancel</button><button class="btn primary" disabled=${!body.trim() || busy} onClick=${post}>Post</button></div>
+    ${!parentId && vis === "users" && html`<div class="chips small">${viewers.map((id) => { const u = aud.data?.items.find((x) => x.id === id); return u && html`<span class="chip" key=${id}>${u.name}
+        <button class="iconbtn" aria-label=${"Remove " + u.name} onClick=${() => setViewers(viewers.filter((x) => x !== id))}><${Icon} name="x" size="12" /></button></span>`; })}
+      <select aria-label="Add a user who can see this post" value=${pick} onChange=${(e) => { if (e.target.value) setViewers([...viewers, e.target.value]); setPick(""); }}>
+        <option value="">+ Add user…</option>${(aud.data?.items || []).filter((u) => !viewers.includes(u.id)).map((u) => html`<option key=${u.id} value=${u.id}>${u.name}</option>`)}</select></div>`}
+    <div class="row"><span class="spacer"></span><button class="btn text" onClick=${reset}>Cancel</button><button class="btn primary" disabled=${!body.trim() || busy || (!parentId && vis === "users" && !viewers.length)} onClick=${post}>Post</button></div>
     ${linking && html`<${LinkObject} onClose=${() => setLinking(false)} onLink=${setLink} />`}
   </div>`;
 }
@@ -42,7 +50,7 @@ function PostCard({ p, onChange }) {
   const del = (id) => api.del(`/posts/${id}`).then(() => { toast("Post deleted"); onChange(); }, toastError);
   const one = (x, reply) => html`<div class="tl-card" style=${reply ? "margin-left:28px" : ""}>
     <div class="row"><span class="avatar">${initials(x.author)}</span><b>${x.author}</b><span class="small muted">${fmtDateTime(x.createdOn)}</span>
-      ${x.visibility === "admins" && html`<span class="badge admin">ADMINS</span>`}<span class="spacer"></span>
+      ${x.visibility === "admins" && html`<span class="badge admin">ADMINS</span>`}${x.visibility === "users" && html`<span class="badge" title=${"Visible to " + (x.viewers || []).map((v) => v.name).join(", ")}>${(x.viewers || []).length} USER${(x.viewers || []).length === 1 ? "" : "S"}</span>`}<span class="spacer"></span>
       ${x.canEdit && editing !== x.id && html`<button class="iconbtn" aria-label="Edit post" title="Edit" onClick=${() => { setEditing(x.id); setText(x.body); }}><${Icon} name="edit" size="14" /></button>`}
       ${x.canDelete && html`<button class="iconbtn" aria-label="Delete post" title="Delete (administrator)" onClick=${() => del(x.id)}><${Icon} name="trash" size="14" /></button>`}</div>
     ${editing === x.id ? html`<div style="display:flex;flex-direction:column;gap:6px;margin:6px 0"><textarea rows="2" aria-label="Edit post" value=${text} onInput=${(e) => setText(e.target.value)} />

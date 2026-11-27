@@ -24,17 +24,34 @@ def page_args() -> tuple[int, int]:
 def visible_projects() -> list[dict]:
     if g.user["is_admin"]:
         return g.db.all("SELECT * FROM projects")
-    return g.db.all("SELECT p.* FROM projects p JOIN project_members m ON m.project_id = p.id WHERE m.user_id = ?",
-                    [g.user["id"]])
+    return g.db.all("SELECT p.* FROM projects p WHERE p.id IN (SELECT project_id FROM project_members WHERE user_id = ?) "
+                    "OR p.id IN (SELECT project_id FROM project_activity_members WHERE user_id = ?)", [g.user["id"], g.user["id"]])
+
+
+def _boundaries(p: dict) -> list:
+    import json
+    try:
+        return json.loads(p.get("boundaries") or "[]")
+    except ValueError:
+        return []
 
 
 def project_dict(p: dict, full: bool = False) -> dict:
     d = {"id": p["id"], "name": p["name"], "description": p["description"] or "",
-         "location": p["location"] or "", "lastUpdated": p["updated_at"], "createdOn": p["created_at"]}
+         "location": p["location"] or "", "lastUpdated": p["updated_at"], "createdOn": p["created_at"],
+         "hasThumbnail": bool(p.get("thumbnail_file_id")), "thumbnailVersion": (p.get("thumbnail_file_id") or "")[:8],
+         "boundaryCount": len(_boundaries(p))}
     if full:
         acts = g.db.all("SELECT a.* FROM activities a JOIN project_activities pa ON pa.activity_id = a.id "
                         "WHERE pa.project_id = ? ORDER BY a.name", [p["id"]])
-        d["activities"] = [serialize_activity(a) for a in acts]
+        from ..security import allowed_activities
+        allowed = allowed_activities(p["id"])
+        users_of = {}
+        for r in g.db.all("SELECT am.activity_id, u.id, u.name, u.email FROM project_activity_members am JOIN users u ON u.id = am.user_id "
+                          "WHERE am.project_id = ? ORDER BY u.name", [p["id"]]):
+            users_of.setdefault(r["activity_id"], []).append({"id": r["id"], "name": r["name"], "email": r["email"]})
+        d["activities"] = [serialize_activity(a) | {"users": users_of.get(a["id"], [])} for a in acts
+                           if allowed is None or a["id"] in allowed]
         mem = g.db.all("SELECT u.id, u.name, u.email, m.role FROM project_members m JOIN users u ON u.id = m.user_id "
                        "WHERE m.project_id = ? ORDER BY u.name", [p["id"]])
         d["members"] = mem
@@ -232,6 +249,7 @@ def remove_activity(pid: str, aid: str):
     if g.db.one("SELECT 1 AS x FROM holes WHERE project_id = ? AND activity_id = ?", [pid, aid]):
         raise ApiError(409, "IN_USE", "This activity has drill holes in the project. Delete them first.")
     g.db.execute("DELETE FROM project_activities WHERE project_id = ? AND activity_id = ?", [pid, aid])
+    g.db.execute("DELETE FROM project_activity_members WHERE project_id = ? AND activity_id = ?", [pid, aid])
     return jsonify(project_dict(require_project(pid), full=True))
 
 
@@ -263,8 +281,11 @@ def project_schema(pid: str):
     """Header fields and tables of every activity in the project (for export templates, mapping)."""
     from ..services import visible_bundle
     require_project(pid)
+    from ..security import allowed_activities
+    allowed = allowed_activities(pid)
     return jsonify(activities=[visible_bundle(g.db, pa["activity_id"], g.user) for pa in
-                               g.db.all("SELECT activity_id FROM project_activities WHERE project_id = ?", [pid])])
+                               g.db.all("SELECT activity_id FROM project_activities WHERE project_id = ?", [pid])
+                               if allowed is None or pa["activity_id"] in allowed])
 
 
 @bp.post("/projects/<pid>/clone")
@@ -287,3 +308,175 @@ def clone_project(pid: str):
         g.db.insert("project_members", {**m, "project_id": new["id"]})
     emit(g.db, g.user, "project.created", f"Cloned project {p['name']} to {name}", project_id=new["id"], target_path=name)
     return jsonify(project_dict(new, True)), 201
+
+
+# ---------------------------------------------------------------- thumbnail (OBS-037) and boundaries (OBS-040)
+THUMB_TYPES = {"image/jpeg", "image/png"}
+
+
+@bp.post("/projects/<pid>/thumbnail")
+@admin_required
+def upload_thumbnail(pid: str):
+    """JPG, JPEG or PNG; stored as a 16:9 JPEG (cropped to the centre, at most 640×360)."""
+    p = require_project(pid)
+    f = request.files.get("file")
+    if not f or not f.filename.lower().endswith((".jpg", ".jpeg", ".png")):
+        raise ApiError(422, "INVALID", "Choose a JPG, JPEG or PNG image.")
+    data = f.read()
+    if len(data) > 10 * 1024 * 1024:
+        raise ApiError(413, "TOO_LARGE", "The image must be smaller than 10 MB.")
+    import io
+    from PIL import Image, ImageOps
+    try:
+        img = Image.open(io.BytesIO(data))
+        if img.format not in ("JPEG", "PNG"):
+            raise ValueError
+        img = ImageOps.exif_transpose(img).convert("RGB")
+    except Exception:  # noqa: BLE001 — any decode problem is a bad upload
+        raise ApiError(422, "INVALID", "The file is not a readable JPG or PNG image.") from None
+    img = ImageOps.fit(img, (640, 360), Image.LANCZOS)
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=85)
+    from ..jobs import store_file
+    fid = store_file(g.db, f"{p['name']} thumbnail.jpg", out.getvalue(), "image/jpeg", g.user["id"])
+    old = p.get("thumbnail_file_id")
+    g.db.update("projects", pid, {"thumbnail_file_id": fid, "updated_at": now()})
+    if old:
+        g.db.execute("DELETE FROM files WHERE id = ?", [old])
+    return jsonify(project_dict(g.db.one("SELECT * FROM projects WHERE id = ?", [pid])))
+
+
+@bp.delete("/projects/<pid>/thumbnail")
+@admin_required
+def delete_thumbnail(pid: str):
+    p = require_project(pid)
+    if p.get("thumbnail_file_id"):
+        g.db.execute("DELETE FROM files WHERE id = ?", [p["thumbnail_file_id"]])
+        g.db.update("projects", pid, {"thumbnail_file_id": None, "updated_at": now()})
+    return jsonify(project_dict(g.db.one("SELECT * FROM projects WHERE id = ?", [pid])))
+
+
+@bp.get("/projects/<pid>/thumbnail")
+@login_required
+def get_thumbnail(pid: str):
+    from flask import Response
+    from ..db import blob
+    p = require_project(pid)
+    f = g.db.one("SELECT data FROM files WHERE id = ?", [p.get("thumbnail_file_id") or ""])
+    if not f:
+        raise ApiError(404, "NOT_FOUND", "This project has no thumbnail.")
+    return Response(blob(f["data"]), mimetype="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
+
+
+def _clean_boundaries(items) -> list:
+    if not isinstance(items, list) or len(items) > 200:
+        raise ApiError(422, "INVALID", "Boundaries must be a list (at most 200).")
+    out = []
+    for i, b in enumerate(items):
+        pts = (b or {}).get("points") if isinstance(b, dict) else None
+        if not isinstance(pts, list) or not 3 <= len(pts) <= 5000:
+            raise ApiError(422, "INVALID", f"Boundary {i + 1} needs at least 3 points.")
+        clean = []
+        for pt in pts:
+            try:
+                lat, lng = float(pt[0]), float(pt[1])
+            except (TypeError, ValueError, IndexError):
+                raise ApiError(422, "INVALID", f"Boundary {i + 1} has a point that isn't a latitude/longitude pair.") from None
+            if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+                raise ApiError(422, "INVALID", f"Boundary {i + 1} has a point outside the world ({lat}, {lng}).")
+            clean.append([round(lat, 7), round(lng, 7)])
+        out.append({"id": str(b.get("id") or new_id()), "name": str(b.get("name") or f"Boundary {i + 1}")[:100], "points": clean})
+    return out
+
+
+@bp.get("/projects/<pid>/boundaries")
+@login_required
+def get_boundaries(pid: str):
+    p = require_project(pid)
+    return jsonify(items=_boundaries(p), project={"id": p["id"], "name": p["name"]})
+
+
+@bp.put("/projects/<pid>/boundaries")
+@admin_required
+def put_boundaries(pid: str):
+    import json
+    require_project(pid)
+    items = _clean_boundaries((request.get_json(silent=True) or {}).get("items"))
+    g.db.update("projects", pid, {"boundaries": json.dumps(items), "updated_at": now()})
+    emit(g.db, g.user, "updated", f"Updated project boundaries ({len(items)})", project_id=pid)
+    return jsonify(items=items)
+
+
+@bp.post("/projects/<pid>/boundaries/kml")
+@admin_required
+def parse_kml(pid: str):
+    """Upload KML File: returns the polygons found (not saved until the user saves the boundaries)."""
+    require_project(pid)
+    f = request.files.get("file")
+    if not f:
+        raise ApiError(422, "INVALID", "Choose a KML file.")
+    data = f.read()
+    if len(data) > 5 * 1024 * 1024:
+        raise ApiError(413, "TOO_LARGE", "The KML file must be smaller than 5 MB.")
+    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+        raise ApiError(422, "INVALID", "KML files with DOCTYPE/ENTITY declarations aren't accepted.")
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        raise ApiError(422, "INVALID", "The file is not valid KML.") from None
+    local = lambda t: t.rsplit("}", 1)[-1]  # noqa: E731
+    items = []
+    for pm in (e for e in root.iter() if local(e.tag) == "Placemark"):
+        name = next((e.text for e in pm.iter() if local(e.tag) == "name" and e.text), None)
+        for poly in (e for e in pm.iter() if local(e.tag) == "Polygon"):
+            outer = next((e for e in poly.iter() if local(e.tag) == "outerBoundaryIs"), poly)
+            coords = next((e.text for e in outer.iter() if local(e.tag) == "coordinates" and e.text), "")
+            pts = []
+            for tok in coords.split():
+                parts = tok.split(",")
+                if len(parts) >= 2:
+                    pts.append([parts[1], parts[0]])   # KML is lon,lat[,alt]
+            if len(pts) > 3 and pts[0] == pts[-1]:
+                pts = pts[:-1]
+            if len(pts) >= 3:
+                items.append({"name": name or f"Boundary {len(items) + 1}", "points": pts})
+    if not items:
+        raise ApiError(422, "INVALID", "No polygons were found in the KML file.")
+    return jsonify(items=_clean_boundaries(items))
+
+
+# ---------------------------------------------------------------- Assign/Unassign Users on an activity (OBS-039)
+@bp.put("/projects/<pid>/activities/<aid>/users")
+@admin_required
+def assign_activity_users(pid: str, aid: str):
+    require_project(pid)
+    a = g.db.one("SELECT a.name FROM activities a JOIN project_activities pa ON pa.activity_id = a.id "
+                 "WHERE pa.project_id = ? AND a.id = ?", [pid, aid])
+    if not a:
+        raise ApiError(404, "NOT_FOUND", "This activity is not part of the project.")
+    d = request.get_json(silent=True) or {}
+    ids = d.get("userIds")
+    if not isinstance(ids, list):
+        raise ApiError(422, "INVALID", "userIds must be a list.")
+    # "You may enter multiple email addresses separated by commas or semicolons."
+    import re
+    for email in [e.strip().lower() for e in re.split(r"[,;\s]+", str(d.get("emails") or "")) if e.strip()]:
+        u = g.db.one("SELECT id FROM users WHERE email = ?", [email])
+        if not u:
+            raise ApiError(422, "INVALID", f"No user with the email {email}.")
+        ids.append(u["id"])
+    users = []
+    for uid in dict.fromkeys(ids):
+        u = g.db.one("SELECT id, name, active FROM users WHERE id = ?", [uid])
+        if not u or not u["active"]:
+            raise ApiError(422, "INVALID", "Only active users can be assigned.")
+        users.append(u)
+    before = {r["user_id"] for r in g.db.all("SELECT user_id FROM project_activity_members WHERE project_id = ? AND activity_id = ?", [pid, aid])}
+    g.db.execute("DELETE FROM project_activity_members WHERE project_id = ? AND activity_id = ?", [pid, aid])
+    for u in users:
+        g.db.insert("project_activity_members", {"project_id": pid, "activity_id": aid, "user_id": u["id"]})
+    after = {u["id"] for u in users}
+    if before != after:
+        emit(g.db, g.user, "updated", f"Assigned {len(after)} user(s) to {a['name']}", project_id=pid)
+    return jsonify(project_dict(require_project(pid), full=True))

@@ -1,9 +1,10 @@
 // SCR-50 Site Settings + library collections and builders (Lists, Tables, Headers, Activities, Projects, Users).
+import { BoundariesPage } from "./boundaries.js";
 import { AiSettings } from "./ai.js";
 import { SamplingSettings } from "./sampling.js";
 import { ValidationsList, ValidationEditor } from "./validations.js";
 import { html, useState, useEffect, useRef, session, api, useLoad, Loading, ErrorBox, Icon, PageHead, Empty, Menu, Modal, Field, Search, Section, Panel, Pager,
-  TypedDelete, fmtDate, fmtDateTime, download, downloadCsv, navigate, toast, toastError, useSort, sortBy } from "../lib.js";
+  TypedDelete, fmtDate, fmtDateTime, initials, download, downloadCsv, navigate, toast, toastError, useSort, sortBy , AuthImage } from "../lib.js";
 
 const KINDS = {
   lists: { group: "Logging", label: "Lists", one: "List", api: "/config/lists" },
@@ -80,9 +81,12 @@ function Collection({ kind, scope = "" }) {
         <tbody>${pageItems.map((f) => html`<tr key=${f.id ?? f.code ?? f.value ?? f.name}><td>${f.name}</td><td>${TYPES.find(([t]) => t === f.type)?.[1] || f.type}</td><td>${f.required ? "Yes" : ""}</td><td>${f.list}</td>
           <td class="muted">${f.min != null || f.max != null ? `${f.min ?? "…"} – ${f.max ?? "…"}` : ""}</td>
           <td><a href=${`#/configuration/${f.usedIn.type === "header" ? "headers" : "tables"}/${f.usedIn.id}`}>${f.usedIn.type === "header" ? "Header" : "Table"}: ${f.usedIn.name}</a></td></tr>`)}</tbody></table>`
-      : kind === "users" ? html`<table class="grid"><thead><tr>${th("name", "Name")}${th("email", "Email")}<th>Type</th><th>Status</th>${th("createdOn", "Created On")}<th class="menu"></th></tr></thead>
-        <tbody>${pageItems.map((u) => html`<tr key=${u.id ?? u.code ?? u.value ?? u.name} class=${focus === u.id ? "sel" : ""} onClick=${() => setFocus(u.id)}><td><a onClick=${() => open(u)}>${u.name}</a> ${u.isAdmin && html`<span class="badge admin">ADMIN</span>`}</td>
-          <td>${u.email}</td><td>${{ user: "User", reviewer: "Reviewer", cross_shifter: "Cross-shifter" }[u.userType]}</td><td>${u.active ? "Active" : html`<span class="badge">INACTIVE</span>`}</td><td>${fmtDate(u.createdOn)}</td>
+      : kind === "users" ? html`<table class="grid"><thead><tr><th class="chk"><input type="checkbox" aria-label="Select all" checked=${pageItems.length > 0 && pageItems.every((x) => checked.includes(x.id))} onChange=${(e) => setChecked(e.target.checked ? pageItems.map((x) => x.id) : [])} /></th><th></th>${th("name", "Name")}${th("email", "Email")}${th("subscription", "Subscription")}${th("period", "Period")}${th("expires", "Expires")}<th class="menu"></th></tr></thead>
+        <tbody>${pageItems.map((u) => html`<tr key=${u.id} class=${focus === u.id ? "sel" : ""} onClick=${() => setFocus(u.id)}>
+          <td class="chk" onClick=${(e) => e.stopPropagation()}><input type="checkbox" aria-label=${"Select " + u.name} checked=${checked.includes(u.id)} onChange=${(e) => setChecked(e.target.checked ? [...checked, u.id] : checked.filter((i) => i !== u.id))} /></td>
+          <td><span class="avatar">${initials(u.name)}</span></td>
+          <td><a onClick=${() => open(u)}>${u.name}</a> ${u.isAdmin && html`<span class="badge admin">ADMIN</span>`} ${u.expired && html`<span class="badge expired">EXPIRED</span>`}</td>
+          <td>${u.email}</td><td>${u.subscription}</td><td>${u.periodLabel}</td><td>${u.expires ? fmtDate(u.expires) : ""}</td>
           <td class="menu"><${Menu} items=${[{ label: "Edit", icon: "edit", onClick: () => open(u) }]} /></td></tr>`)}</tbody></table>`
       : html`<table class="grid"><thead><tr><th class="chk"><input type="checkbox" aria-label="Select all" checked=${pageItems.length > 0 && pageItems.every((x) => checked.includes(x.id))} onChange=${(e) => setChecked(e.target.checked ? pageItems.map((x) => x.id) : [])} /></th>${th("name", "Name")}${th("description", "Description")}${kind !== "projects" ? th("category", "Category") : th("location", "Location")}
           ${kind === "tables" ? th("rule_type", "Type") : ""}${th(kind === "projects" ? "createdOn" : "created_at", "Created On")}${th(kind === "projects" ? "lastUpdated" : "updated_at", "Modified On")}<th class="menu"></th></tr></thead>
@@ -264,14 +268,78 @@ function ActivityEditor({ id }) {
             { label: "Remove", icon: "trash", onClick: () => toggle(tid) }]} /></div>`; })}
         <${Menu} left items=${all.filter((t) => !d.table_ids.includes(t.id)).map((t) => ({ label: t.name, onClick: () => toggle(t.id) }))}
           trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Add Tables</button>`} /></div>
-      <div class="section-title">Sampling</div><div class="small muted">Sample types and analysis flows are planned for M3.</div>`} />`;
+      <${SamplingSetup} d=${d} set=${(sm) => e.set({ sampling: sm })} tables=${all} />`} />`;
+}
+
+// OBS-034 Sampling: Sample Types, Control Sample Types, Primary / Secondary Sample Analysis Flows, Ranked Columns
+function SamplingSetup({ d, set, tables }) {
+  const sc = useLoad(() => api.get("/sampling/config"), []);
+  const flows = sc.data?.workflows || [];
+  const sm = { sampleTypes: [], controlTypes: [], primaryFlows: [], secondaryFlows: [], rankedColumns: [], ...(d.sampling || {}) };
+  const put = (p) => set({ ...sm, ...p });
+  const [tv, setTv] = useState({ sampleTypes: "", controlTypes: "" });
+  const addType = (k) => { const v = tv[k].trim(); if (!v || sm[k].some((x) => x.toLowerCase() === v.toLowerCase())) return; put({ [k]: [...sm[k], v] }); setTv({ ...tv, [k]: "" }); };
+  const typeBox = (k, label, ph, btn) => html`<div class="field"><label>${label}</label>
+    <div class="chips">${sm[k].map((v) => html`<span class="chip" key=${v}>${v}<button class="iconbtn" aria-label=${"Remove " + v} onClick=${() => put({ [k]: sm[k].filter((x) => x !== v) })}><${Icon} name="x" size="12" /></button></span>`)}
+      <input style="width:140px" placeholder=${ph} aria-label=${label} value=${tv[k]} onInput=${(x) => setTv({ ...tv, [k]: x.target.value })} onKeyDown=${(x) => x.key === "Enter" && addType(k)} />
+      <button class="btn text" onClick=${() => addType(k)}><${Icon} name="plus" />${btn}</button></div></div>`;
+  const used = [...sm.primaryFlows, ...sm.secondaryFlows];
+  const flowBox = (k, label) => html`<div class="field"><label>${label}</label>
+    ${sm[k].map((id) => html`<div class="row small" key=${id}>${flows.find((f) => f.id === id)?.name || "(deleted flow)"}<span class="spacer"></span>
+      <button class="iconbtn" aria-label="Remove flow" onClick=${() => put({ [k]: sm[k].filter((x) => x !== id) })}><${Icon} name="x" size="14" /></button></div>`)}
+    <${Menu} left items=${flows.filter((f) => !used.includes(f.id)).map((f) => ({ label: f.name, onClick: () => put({ [k]: [...sm[k], f.id] }) }))}
+      trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />${sm[k].length ? "Add Sample Analysis Flows" : "Click to add …"}</button>`} /></div>`;
+  const actTables = tables.filter((t) => d.table_ids.includes(t.id));
+  const colOpts = actTables.flatMap((t) => (t.columns || []).map((c) => ({ tableId: t.id, columnId: c.id, label: `${t.name}.${c.name}` })));
+  return html`<div class="section-title">Sampling</div>
+    ${typeBox("sampleTypes", "Sample Types", "e.g. Original", "Add Sample Types")}
+    ${typeBox("controlTypes", "Control Sample Types", "e.g. CRM, Field Blank", "Add Control Types")}
+    ${flowBox("primaryFlows", "Primary Sample Analysis Flows")}
+    ${flowBox("secondaryFlows", "Secondary Sample Analysis Flows")}
+    <div class="field"><label>Ranked Columns</label>
+      ${sm.rankedColumns.map((r, i) => html`<div class="row small" key=${r.tableId + r.columnId}><span class="muted">${i + 1}.</span>${colOpts.find((o) => o.tableId === r.tableId && o.columnId === r.columnId)?.label || "(removed column)"}<span class="spacer"></span>
+        <button class="iconbtn" aria-label="Move up" disabled=${i === 0} onClick=${() => { const a = [...sm.rankedColumns]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; put({ rankedColumns: a }); }}>▲</button>
+        <button class="iconbtn" aria-label="Remove ranked column" onClick=${() => put({ rankedColumns: sm.rankedColumns.filter((_, j) => j !== i) })}><${Icon} name="x" size="14" /></button></div>`)}
+      <${Menu} left items=${colOpts.filter((o) => !sm.rankedColumns.some((r) => r.tableId === o.tableId && r.columnId === o.columnId)).map((o) => ({ label: o.label, onClick: () => put({ rankedColumns: [...sm.rankedColumns, { tableId: o.tableId, columnId: o.columnId }] }) }))}
+        trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Add Ranked Column</button>`} /></div>
+    <div class="small muted">Samples whose type isn't listed get a warning; dispatches of this activity's holes must use one of its analysis flows.</div>`;
 }
 
 // ------------------------------------------------------------------ project setup
+// OBS-039: "Assign/Unassign Users" for one activity of a project (active users; emails may be typed)
+function AssignUsers({ activity, users, onClose, onApply }) {
+  const [sel, setSel] = useState((activity.users || []).map((u) => u.id)); const [emails, setEmails] = useState(""); const [q, setQ] = useState("");
+  const shown = users.filter((u) => !sel.includes(u.id) && (!q || `${u.name} ${u.email}`.toLowerCase().includes(q.toLowerCase())));
+  return html`<${Modal} title="Assign/Unassign Users" icon="user" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button>
+      <button class="btn primary" onClick=${() => onApply(sel, emails)}>Apply</button>`}>
+    <div class="small">Choose the user(s) you want to assign/unassign for the activity <b>${activity.name}</b>. You may enter multiple email addresses separated by commas or semicolons.</div>
+    <div class="chips">${sel.map((uid) => { const u = users.find((x) => x.id === uid) || (activity.users || []).find((x) => x.id === uid); return u && html`<span class="chip" key=${uid}>${u.name}
+      <button class="iconbtn" aria-label=${"Unassign " + u.name} onClick=${() => setSel(sel.filter((x) => x !== uid))}><${Icon} name="x" size="12" /></button></span>`; })}</div>
+    <input placeholder="Search users or type emails (a@x.com; b@x.com)" aria-label="Users or emails" value=${q || emails}
+      onInput=${(e) => { const v = e.target.value; if (/[@;,]/.test(v)) { setEmails(v); setQ(""); } else { setQ(v); setEmails(""); } }} />
+    <div class="links-col" style="max-height:200px;overflow:auto">${shown.slice(0, 50).map((u) => html`<a key=${u.id} onClick=${() => { setSel([...sel, u.id]); setQ(""); }}>${u.name} <span class="muted small">${u.email}</span></a>`)}</div>
+  </${Modal}>`;
+}
+
+// OBS-037: Thumbnail — upload box, "File Type: JPG, JPEG, PNG", "Ratio: 16:9"
+function ThumbnailField({ project, onChange }) {
+  const input = useRef(); const [busy, setBusy] = useState(false);
+  const up = (f) => { if (!f) return; const fd = new FormData(); fd.append("file", f); setBusy(true);
+    api.post(`/projects/${project.id}/thumbnail`, fd).then((r) => { onChange(r); toast("Thumbnail updated"); }, toastError).finally(() => setBusy(false)); };
+  return html`<${Field} label="Thumbnail"><div class="thumb-upload" role="button" tabindex="0" aria-label="Upload thumbnail" onClick=${() => input.current.click()}
+      onKeyDown=${(e) => (e.key === "Enter" || e.key === " ") && input.current.click()}
+      onDragOver=${(e) => e.preventDefault()} onDrop=${(e) => { e.preventDefault(); up(e.dataTransfer.files[0]); }}>
+      ${project.hasThumbnail ? html`<${AuthImage} path=${`/projects/${project.id}/thumbnail`} version=${project.thumbnailVersion} alt=${project.name + " thumbnail"} />`
+        : html`<div class="small muted" style="text-align:center"><${Icon} name="upload" size="22" /><div>${busy ? "Uploading…" : "Drag an image here or click to browse"}</div></div>`}</div>
+    <input ref=${input} type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden onChange=${(e) => { up(e.target.files[0]); e.target.value = ""; }} />
+    <div class="small muted">File Type: JPG, JPEG, PNG · Ratio: 16:9
+      ${project.hasThumbnail && html` · <a onClick=${() => api.del(`/projects/${project.id}/thumbnail`).then((r) => { onChange(r); toast("Thumbnail removed"); }, toastError)}>Remove</a>`}</div></${Field}>`;
+}
+
 function ProjectEditor({ id }) {
   const e = useEditor("projects", id, { name: "", description: "", location: "", activities: [], members: [] });
   const acts = useLoad(() => api.get("/config/activities"), []); const users = useLoad(() => api.get("/users"), []);
-  const [del, setDel] = useState(false);
+  const [del, setDel] = useState(false); const [assign, setAssign] = useState(null); const [remove, setRemove] = useState(null);
   if (!e.draft) return e.ld.error ? html`<${ErrorBox} error=${e.ld.error} />` : html`<${Loading} />`;
   const d = e.draft;
   const call = (p) => p.then((r) => { e.ld.setData(r); toast("Project updated"); }, toastError);
@@ -281,12 +349,22 @@ function ProjectEditor({ id }) {
     onSave=${() => e.save({ name: d.name, description: d.description, location: d.location })} onDelete=${!e.isNew && (() => setDel(true))}
     left=${html`<${Field} label="Name" required><input value=${d.name} onInput=${(x) => e.set({ name: x.target.value })} /></${Field}>
       <${Field} label="Description"><textarea rows="2" value=${d.description} onInput=${(x) => e.set({ description: x.target.value })} /></${Field}>
+      ${!e.isNew && html`<${ThumbnailField} project=${d} onChange=${(r) => e.ld.setData({ ...e.ld.data, ...r })} />`}
       <${Field} label="Location"><input value=${d.location} onInput=${(x) => e.set({ location: x.target.value })} /></${Field}>
       ${del && html`<${TypedDelete} title="Delete Project" what="project" name=${d.name} onClose=${() => setDel(false)}
         onConfirm=${() => api.del(`/projects/${id}?confirm=${encodeURIComponent(d.name)}`).then(() => { toast("Project deleted"); navigate("/configuration/projects"); })} />`}`}
     right=${e.isNew ? html`<div class="muted">Save the project first, then assign activities and users.</div>` : html`
-      <div class="section-title">Activities</div>
-      ${d.activities.map((a) => html`<div class="row">${a.name}<span class="spacer"></span><button class="iconbtn" aria-label="Remove activity" onClick=${() => call(api.del(`/projects/${id}/activities/${a.id}`))}><${Icon} name="x" /></button></div>`)}
+      <div class="row"><div class="section-title">Activities</div><span class="spacer"></span>
+        <a href=${`#/configuration/projects/${id}/edit-boundaries`}>Edit Project Boundaries${d.boundaryCount ? ` (${d.boundaryCount})` : ""}</a></div>
+      ${d.activities.map((a) => html`<div class="row" key=${a.id}>${a.name}<span class="spacer"></span>
+        ${(a.users || []).map((u) => html`<span class="avatar" key=${u.id} title=${`${u.name} (${u.email})`}>${initials(u.name)}</span>`)}
+        <${Menu} items=${[{ label: "Assign/Unassign Users", icon: "user", onClick: () => setAssign(a) }, "-",
+          { label: "Remove", icon: "trash", onClick: () => setRemove(a) }]} /></div>`)}
+      ${assign && html`<${AssignUsers} activity=${assign} users=${(users.data?.items || []).filter((u) => u.active)} onClose=${() => setAssign(null)}
+        onApply=${(ids, emails) => api.put(`/projects/${id}/activities/${assign.id}/users`, { userIds: ids, emails }).then((r) => { e.ld.setData(r); setAssign(null); toast("Users updated"); }, toastError)} />`}
+      ${remove && html`<${Modal} title="Remove Activity" icon="alert" onClose=${() => setRemove(null)} footer=${html`<button class="btn text" onClick=${() => setRemove(null)}>Cancel</button>
+        <button class="btn primary" onClick=${() => { call(api.del(`/projects/${id}/activities/${remove.id}`)); setRemove(null); }}>Remove</button>`}>
+        Are you sure you want to remove the Activity ${remove.name} from the Project ${d.name}?</${Modal}>`}
       <${Menu} left items=${(acts.data?.items || []).filter((a) => !d.activities.some((x) => x.id === a.id)).map((a) => ({ label: a.name, onClick: () => call(api.post(`/projects/${id}/activities`, { activityId: a.id })) }))}
         trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Click to add Activity</button>`} />
       <div class="section-title">Users</div>
@@ -351,7 +429,7 @@ function NewGrid({ onClose, onDone }) {
 
 // ------------------------------------------------------------------ users
 function NewUser({ onClose, onDone }) {
-  const [d, setD] = useState({ name: "", email: "", password: "", userType: "user", isAdmin: false });
+  const [d, setD] = useState({ name: "", email: "", password: "", userType: "user", isAdmin: false, period: "annual", expires: "" });
   const go = () => api.post("/users", d).then(() => { toast("User created. Share the temporary password with them securely."); onDone(); onClose(); }, toastError);
   return html`<${Modal} title="New User" icon="user" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!d.name || !d.email || d.password.length < 8} onClick=${go}>Create</button>`}>
     <${Field} label="Name" required><input value=${d.name} onInput=${(e) => setD({ ...d, name: e.target.value })} /></${Field}>
@@ -359,6 +437,8 @@ function NewUser({ onClose, onDone }) {
     <${Field} label="Temporary password" required error=${d.password && d.password.length < 8 ? "At least 8 characters" : ""}><input type="text" autocomplete="off" value=${d.password} onInput=${(e) => setD({ ...d, password: e.target.value })} /></${Field}>
     <${Field} label="User type"><select value=${d.userType} onChange=${(e) => setD({ ...d, userType: e.target.value, isAdmin: e.target.value === "reviewer" ? false : d.isAdmin })}>
       <option value="user">User</option><option value="reviewer">Reviewer (read only)</option><option value="cross_shifter">Cross-shifter</option></select></${Field}>
+    <div class="row"><${Field} label="Period"><select value=${d.period} onChange=${(e) => setD({ ...d, period: e.target.value })}><option value="annual">Annual</option><option value="monthly">Monthly</option><option value="">—</option></select></${Field}>
+      <${Field} label="Expires"><input type="date" value=${d.expires} onInput=${(e) => setD({ ...d, expires: e.target.value })} /></${Field}></div>
     <label class="check"><input type="checkbox" disabled=${d.userType === "reviewer"} checked=${d.isAdmin} onChange=${(e) => setD({ ...d, isAdmin: e.target.checked })} />Administrator</label>
   </${Modal}>`;
 }
@@ -371,7 +451,11 @@ function UserEditor({ id }) {
   const patch = (b) => api.patch(`/users/${id}`, b).then(() => { toast("User updated"); all.reload(); setPw(""); }, toastError);
   return html`<div class="page-body"><${PageHead} crumbs=${[{ label: "Site Settings", href: "/configuration" }, { label: "Account", href: "/configuration/users" }, { label: u.name }]} title=${u.name} />
     <div class="card" style="max-width:520px"><div class="card-body" style="display:flex;flex-direction:column;gap:12px">
-      <div class="muted">${u.email}</div>
+      <div class="muted">${u.email} ${u.expired && html`<span class="badge expired">EXPIRED</span>`}</div>
+      <${Field} label="Subscription"><select value=${u.userType} onChange=${(e) => patch({ userType: e.target.value })}>
+        <option value="user">Shift</option><option value="reviewer">Reviewer (read only)</option><option value="cross_shifter">Cross Shifter</option></select></${Field}>
+      <div class="row"><${Field} label="Period"><select value=${u.period} onChange=${(e) => patch({ period: e.target.value })}><option value="annual">Annual</option><option value="monthly">Monthly</option><option value="">—</option></select></${Field}>
+        <${Field} label="Expires"><input type="date" value=${u.expires} onChange=${(e) => patch({ expires: e.target.value })} /></${Field}></div>
       <label class="check"><input type="checkbox" disabled=${u.userType === "reviewer"} checked=${u.isAdmin} onChange=${(e) => patch({ isAdmin: e.target.checked })} />Administrator</label>
       <label class="check"><input type="checkbox" checked=${u.active} onChange=${(e) => patch({ active: e.target.checked })} />Active (can sign in)</label>
       <${Field} label="Set a new password"><div class="row"><input type="text" autocomplete="off" value=${pw} onInput=${(e) => setPw(e.target.value)} />
@@ -398,6 +482,7 @@ export function SettingsRouter({ path, query = {} }) {
   if (kind === "sampling") return html`<${SamplingSettings} tab=${query.tab || "analytes"} />`;
   if (kind === "validations") return id ? html`<${ValidationEditor} key=${id} id=${id} />` : html`<${ValidationsList} />`;
   if (!KINDS[kind]) return html`<div class="page-body"><${Empty} icon="alert" title="Page not found" /></div>`;
+  if (kind === "projects" && id && parts[3] === "edit-boundaries") return html`<${BoundariesPage} key=${id} projectId=${id} />`;
   if (id && EDITORS[kind]) { const E = EDITORS[kind]; return html`<${E} key=${kind + id} id=${id} />`; }
   return html`<${Collection} key=${kind + (query?.scope || "")} kind=${kind} scope=${query?.scope || ""} />`;
 }

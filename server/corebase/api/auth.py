@@ -20,6 +20,9 @@ def login():
     user = g.db.one("SELECT * FROM users WHERE email = ?", [email])
     if not user or not user["active"] or not verify_password(str(data.get("password", "")), user["password_hash"]):
         raise ApiError(401, "INVALID_LOGIN", "Email or password is incorrect.")
+    from .users import is_expired
+    if is_expired(user):   # BR-ACC-03
+        raise ApiError(403, "SUBSCRIPTION_EXPIRED", "Your subscription has expired. Contact your administrator.")
     return jsonify(token=make_token(user["id"], user.get("token_version")), user=me_dict(user))
 
 
