@@ -43,6 +43,37 @@ def _clean_vals(table: dict, raw: dict) -> dict:
     return out
 
 
+def _merge_vals(table: dict, current: dict, raw) -> dict:
+    """Merge sent values into the stored ones: a sent empty value clears the cell, unsent keys stay."""
+    defs = {c["id"]: c for c in table["columns"] if not c.get("formula") and not c.get("read_only")}
+    out = {k: v for k, v in current.items() if k in defs}
+    for cid, v in (raw or {}).items():
+        if cid in defs:
+            cv = V.coerce_value(defs[cid], v)
+            if cv is None:
+                out.pop(cid, None)
+            else:
+                out[cid] = cv
+    return out
+
+
+def enforce(hole: dict, table: dict, touched: list[str], db=None) -> None:
+    """One gate for every write path (grid save, Create Rows, Copy, Merge, Split, Insert, Clone, Import):
+    sample numbers unique in the project, and BLOCK issues (Block rules, overlap policy 'reject') reject
+    the change with 422 — the request's transaction is rolled back."""
+    if not touched:
+        return
+    db = db or g.db
+    if table.get("special_type") == "samples":
+        _check_sample_ids(hole, table, touched, db)
+    from ..services import evaluate_table
+    _, issues = evaluate_table(db, hole["id"], table)
+    tset = set(touched)
+    blocks = [i.as_dict() | {"rowId": rid} for rid in issues for i in issues[rid] if rid in tset and i.severity == V.BLOCK]
+    if blocks:
+        raise ApiError(422, "ROW_REJECTED", blocks[0]["message"], errors=blocks)
+
+
 def _depth(v) -> str | None:
     if V.is_empty(v):
         return None
@@ -80,28 +111,37 @@ def batch(hid: str, tid: str):
             history(g.db, g.user, "row", rid, existing[rid], None)
             g.db.execute("DELETE FROM table_rows WHERE id = ?", [rid])
     for u in d.get("upserts") or []:
-        vals = _clean_vals(table, u.get("values"))
-        frm, to = _depth(u.get("from")), _depth(u.get("to"))
-        if table["rule_type"] != "interval":
-            to = None
-        if table["rule_type"] == "data":
-            frm = None
         rid = u.get("id")
         if rid is not None and not isinstance(rid, str):
             raise ApiError(422, "INVALID", "Row id must be text.")
         if rid in existing:
             cur = existing[rid]
             try:
-                stale = u.get("version") is not None and int(u["version"]) != cur["version"]
+                want = int(u["version"]) if u.get("version") is not None else cur["version"]
             except (TypeError, ValueError):
                 raise ApiError(422, "INVALID", "version must be a number.") from None
-            if stale:
-                raise ApiError(409, "VERSION_CONFLICT", "This row was changed by someone else. Reload the table.")
-            upd = {"depth_from": frm, "depth_to": to, "vals": dumps(vals), "version": cur["version"] + 1,
+            # patch semantics: keys that are not sent keep their stored value (API integrations)
+            frm = _depth(u["from"]) if "from" in u else cur["depth_from"]
+            to = _depth(u["to"]) if "to" in u else cur["depth_to"]
+            vals = _merge_vals(table, loads(cur["vals"], {}), u.get("values")) if "values" in u else loads(cur["vals"], {})
+            if table["rule_type"] != "interval":
+                to = None
+            if table["rule_type"] == "data":
+                frm = None
+            upd = {"depth_from": frm, "depth_to": to, "vals": dumps(vals), "version": want + 1,
                    "updated_by": g.user["id"], "updated_at": t}
-            g.db.update("table_rows", rid, upd)
+            sets = ", ".join(f"{c} = ?" for c in upd)
+            n = g.db.execute(f"UPDATE table_rows SET {sets} WHERE id = ? AND version = ?", [*upd.values(), rid, want])
+            if n != 1:  # someone saved in between (atomic optimistic concurrency)
+                raise ApiError(409, "VERSION_CONFLICT", "This row was changed by someone else. Reload the table.")
             history(g.db, g.user, "row", rid, cur, upd)
         else:
+            vals = _clean_vals(table, u.get("values"))
+            frm, to = _depth(u.get("from")), _depth(u.get("to"))
+            if table["rule_type"] != "interval":
+                to = None
+            if table["rule_type"] == "data":
+                frm = None
             new = new_id()
             if rid:
                 id_map[rid] = new
@@ -111,15 +151,7 @@ def batch(hid: str, tid: str):
                                        "created_by": g.user["id"], "created_at": t,
                                        "updated_by": g.user["id"], "updated_at": t})
         touched.append(rid)
-    if table["special_type"] == "samples" and touched:
-        _check_sample_ids(hole, table, touched)
-    if touched:
-        from ..services import evaluate_table
-        _, issues = evaluate_table(g.db, hid, table)
-        blocks = [i.as_dict() | {"rowId": rid} for rid in touched for i in issues.get(rid, [])
-                  if i.severity == V.BLOCK]
-        if blocks:
-            raise ApiError(422, "ROW_REJECTED", blocks[0]["message"], errors=blocks)
+    enforce(hole, table, touched)
     g.db.update("holes", hid, {"updated_by": g.user["id"], "updated_at": t})
     out = table_state(g.db, hid, table)
     out["idMap"] = id_map
@@ -136,19 +168,39 @@ def generate(hid: str, tid: str):
     if table["rule_type"] != "interval":
         raise ApiError(422, "INVALID", "Create Rows is only available for interval tables.")
     d = request.get_json(silent=True) or {}
+    end = d.get("end")
+    if d.get("useTargetDepth"):
+        act = g.db.one("SELECT target_depth FROM activities WHERE id = ?", [hole["activity_id"]])
+        if not act or V.is_empty(act["target_depth"]):
+            raise ApiError(422, "INVALID", "This activity has no target depth.")
+        end = act["target_depth"]
     try:
-        pairs = V.generate_rows(d.get("start"), d.get("end"), d.get("interval"))
+        pairs = V.generate_rows(d.get("start"), end, d.get("interval"))
     except ValueError as e:
         raise ApiError(422, "INVALID", str(e)) from None
-    have = g.db.one("SELECT COUNT(*) AS n FROM table_rows WHERE hole_id = ? AND table_id = ?", [hid, tid])["n"]
-    if have + len(pairs) > MAX_ROWS_PER_TABLE:
+    # BR-INT-12 / Q-025: rows that would overlap existing intervals are skipped and reported
+    existing = []
+    for r in rows_for(g.db, hid, tid):
+        try:
+            existing.append((V.to_decimal(r["depth_from"]), V.to_decimal(r["depth_to"])))
+        except (ValueError, TypeError):
+            continue
+    keep, skipped = [], 0
+    for f, to in pairs:
+        fd, td = V.to_decimal(f), V.to_decimal(to)
+        if any(fd < b and td > a for a, b in existing):
+            skipped += 1
+        else:
+            keep.append((f, to))
+    have = len(existing)
+    if have + len(keep) > MAX_ROWS_PER_TABLE:
         raise ApiError(422, "TOO_MANY_ROWS", f"A table can hold at most {MAX_ROWS_PER_TABLE} rows per drill hole. Use a larger interval.")
     t = now()
-    for f, to in pairs:
-        g.db.insert("table_rows", {"id": new_id(), "hole_id": hid, "table_id": tid, "depth_from": f,
-                                   "depth_to": to, "vals": "{}", "version": 1, "created_by": g.user["id"],
-                                   "created_at": t, "updated_by": g.user["id"], "updated_at": t})
-    return jsonify(table_state(g.db, hid, table))
+    touched = [_new_row(hid, tid, f, to, {}, t) for f, to in keep]
+    enforce(hole, table, touched)
+    out = table_state(g.db, hid, table)
+    out["created"], out["skipped"] = len(keep), skipped
+    return jsonify(out)
 
 
 MAX_ROWS_PER_TABLE = 10000
@@ -194,6 +246,7 @@ def merge(hid: str, tid: str):
             g.db.execute("DELETE FROM table_rows WHERE id = ?", [r["id"]])
     g.db.update("table_rows", keep["id"], {"depth_from": V.fmt(lo), "depth_to": V.fmt(hi), "version": keep["version"] + 1,
                                            "updated_by": g.user["id"], "updated_at": now()})
+    enforce(hole, table, [keep["id"]])
     return jsonify(table_state(g.db, hid, table))
 
 
@@ -214,7 +267,8 @@ def split(hid: str, tid: str):
     t = now()
     g.db.update("table_rows", row["id"], {"depth_to": V.fmt(at), "version": row["version"] + 1,
                                           "updated_by": g.user["id"], "updated_at": t})
-    _new_row(hid, tid, V.fmt(at), V.fmt(to), loads(row["vals"], {}), t)
+    new = _new_row(hid, tid, V.fmt(at), V.fmt(to), loads(row["vals"], {}), t)
+    enforce(hole, table, [row["id"], new])
     return jsonify(table_state(g.db, hid, table))
 
 
@@ -241,7 +295,7 @@ def insert(hid: str, tid: str):
             to = rows[idx + 1]["depth_from"] if idx + 1 < len(rows) else None
     elif table["rule_type"] == "depth":
         frm = r["depth_from"]
-    _new_row(hid, tid, frm, to, {}, now())
+    enforce(hole, table, [_new_row(hid, tid, frm, to, {}, now())])
     return jsonify(table_state(g.db, hid, table))
 
 
@@ -257,23 +311,26 @@ def copy_rows(hid: str, tid: str):
     t = now()
     have = {(r["depth_from"], r["depth_to"]) for r in rows_for(g.db, hid, tid)}
     n = 0
+    new_ids = []
     for r in rows_for(g.db, hid, src):
         if r["depth_from"] is None or r["depth_to"] is None or (r["depth_from"], r["depth_to"]) in have:
             continue
-        _new_row(hid, tid, r["depth_from"], r["depth_to"], {}, t)
+        new_ids.append(_new_row(hid, tid, r["depth_from"], r["depth_to"], {}, t))
         n += 1
+    enforce(hole, table, new_ids)
     out = table_state(g.db, hid, table)
     out["copied"] = n
     return jsonify(out)
 
 
-def _check_sample_ids(hole: dict, table: dict, touched: list[str]) -> None:
+def _check_sample_ids(hole: dict, table: dict, touched: list[str], db=None) -> None:
     """Sample numbers are unique within a project (E12-S02): block duplicates."""
     from .sampling import _sample_columns, project_samples
+    db = db or g.db
     col = _sample_columns(table)["id"]
     if not col:
         return
-    mine = {r["id"]: str(loads(r["vals"], {}).get(col) or "").strip() for r in rows_for(g.db, hole["id"], table["id"])}
+    mine = {r["id"]: str(loads(r["vals"], {}).get(col) or "").strip() for r in rows_for(db, hole["id"], table["id"])}
     counts: dict[str, list] = {}
     for s in project_samples(hole["project_id"]):
         counts.setdefault(s["sampleId"], []).append(s)

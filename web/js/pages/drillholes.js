@@ -81,11 +81,12 @@ export function RenameHole({ hole, onClose, onDone }) {
 }
 
 function CreateHole({ project, onClose }) {
-  const [activityId, setA] = useState(project.activities[0]?.id || ""); const [busy, setBusy] = useState(false);
-  const go = async () => { setBusy(true); try { const h = await api.post(`/projects/${project.id}/holes`, { activityId }); onClose(); navigate(`/holes/${h.id}`); } catch (e) { toastError(e); setBusy(false); } };
-  return html`<${Modal} title="Create Drill Hole" icon="plus" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!activityId || busy} onClick=${go}>Create</button>`}>
+  const [activityId, setA] = useState(project.activities[0]?.id || ""); const [busy, setBusy] = useState(false); const [num, setNum] = useState("");
+  const act = project.activities.find((a) => a.id === activityId); const manual = act && act.auto_increment === false;
+  const go = async () => { setBusy(true); try { const h = await api.post(`/projects/${project.id}/holes`, { activityId, ...(manual ? { holeNumber: num.trim() } : {}) }); onClose(); navigate(`/holes/${h.id}`); } catch (e) { toastError(e); setBusy(false); } };
+  return html`<${Modal} title="Create Drill Hole" icon="plus" onClose=${onClose} footer=${html`<button class="btn text" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!activityId || busy || (manual && !num.trim())} onClick=${go}>Create</button>`}>
     ${project.activities.length ? html`<${Field} label="Activity" required><select value=${activityId} onChange=${(e) => setA(e.target.value)}>${project.activities.map((a) => html`<option value=${a.id}>${a.name}</option>`)}</select></${Field}>
-      <div class="small muted">The hole number is assigned automatically (for example ${project.activities.find((a) => a.id === activityId)?.prefix || "MX"}-000). You can rename it later.</div>`
+      ${manual && html`<${Field} label="Hole Number" required><input autofocus value=${num} onInput=${(e) => setNum(e.target.value)} onKeyDown=${(e) => { if (e.key === "Enter" && num.trim()) go(); }} /></${Field}>`}`
       : html`<div class="notice">This project has no activities. An administrator must add one in Site Settings → Projects.</div>`}
   </${Modal}>`;
 }

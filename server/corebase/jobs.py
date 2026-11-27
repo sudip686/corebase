@@ -306,7 +306,7 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
     activity = db.one("SELECT * FROM activities WHERE id = ?", [p["activityId"]])
     header_fields = bundle["header"]["fields"]
     tables = bundle["tables"]
-    lv = list_values_map(db)
+    lv = list_values_map(db, active_only=True)
     mapping = p.get("mapping") or {}
     problems: list[list] = []
     warnings: list[list] = []
@@ -411,8 +411,8 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
     t = now()
     hole_ids = {}
     for number in sorted(holes_touched):
-        h = db.one("SELECT * FROM holes WHERE project_id = ? AND activity_id = ? AND hole_number = ?",
-                   [project["id"], activity["id"], number])
+        h = db.one("SELECT * FROM holes WHERE project_id = ? AND activity_id = ? AND LOWER(hole_number) = ?",
+                   [project["id"], activity["id"], number.strip().lower()])  # BR-HOLE-01: case-insensitive
         if h is None:
             h = {"id": new_id(), "project_id": project["id"], "activity_id": activity["id"], "hole_number": number,
                  "status": "new", "state": "active", "header_values": dumps(header_rows.get(number, {})),
@@ -440,15 +440,33 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
     from .api.coordinates import save_coords
     for number, c in coord_rows.items():
         save_coords(db, user, hole_ids[number], c["grid_id"], c.get("x"), c.get("y"), c.get("z"))
+    row_lines: dict[str, tuple] = {}   # new row id -> (file, line, hole)
     for (number, tid), items in table_rows.items():
         hid = hole_ids[number]
         db.execute("DELETE FROM table_rows WHERE hole_id = ? AND table_id = ?", [hid, tid])  # replace (POC)
-        for ln, frm, to, vals, *_ in items:
-            db.insert("table_rows", {"id": new_id(), "hole_id": hid, "table_id": tid,
+        for ln, frm, to, vals, fname, _head in items:
+            rid = new_id()
+            row_lines[rid] = (fname, ln, number)
+            db.insert("table_rows", {"id": rid, "hole_id": hid, "table_id": tid,
                                      "depth_from": V.fmt(V.to_decimal(frm)) if frm else None,
                                      "depth_to": V.fmt(V.to_decimal(to)) if to else None, "vals": dumps(vals),
                                      "version": 1, "created_by": user["id"], "created_at": t,
                                      "updated_by": user["id"], "updated_at": t})
+    # BR-IMP-04: imports use the same validation as entry in the grid — Block rules, the 'reject'
+    # overlap policy and project-unique sample numbers stop the import (nothing is committed).
+    from .services import evaluate_table
+    late: list[list] = []
+    for (number, tid) in table_rows:
+        _, issues = evaluate_table(db, hole_ids[number], tdefs[tid])
+        for rid, lst in issues.items():
+            for iss in lst:
+                if iss.severity == V.BLOCK and rid in row_lines:
+                    f, ln, hn = row_lines[rid]
+                    late.append([f, ln, hn, iss.field or "", "", iss.code, "block", iss.message])
+    late += _duplicate_samples(db, project["id"], tables, row_lines)
+    if late:
+        raise JobError(f"Import failed: {len(late)} error(s). Nothing was imported. Download the log for details.",
+                       write_csv([log_head] + late).decode("utf-8-sig"))
     upd = {"status": "succeeded", "progress": 100, "finished_at": now(),
            "error_summary": f"Imported {len(holes_touched)} holes ({created} new)."}
     if warnings:
@@ -458,6 +476,34 @@ def run_import(db: Session, job: dict, cfg: dict) -> None:
     emit(db, user, "imported", f"Imported drill holes into activity {activity['name']}",
          project_id=project["id"], job_id=job["id"])
     emit(db, user, "job_finished", f"Data import finished ({job['name']})", project_id=project["id"], job_id=job["id"])
+
+
+def _duplicate_samples(db: Session, project_id: str, tables: list[dict], row_lines: dict) -> list[list]:
+    """Sample numbers must be unique within a project (same rule as the grid)."""
+    out = []
+    for t in tables:
+        if t.get("special_type") != "samples":
+            continue
+        from .api.sampling import _sample_columns
+        col = _sample_columns(t)["id"]
+        if not col:
+            continue
+        seen: dict[str, list] = {}
+        for r in db.all("SELECT r.id, r.vals, h.hole_number FROM table_rows r JOIN holes h ON h.id = r.hole_id "
+                        "WHERE h.project_id = ? AND r.table_id = ?", [project_id, t["id"]]):
+            sid = str(loads(r["vals"], {}).get(col) or "").strip()
+            if sid:
+                seen.setdefault(sid, []).append(r)
+        for sid, rows in seen.items():
+            if len(rows) < 2:
+                continue
+            for r in rows:
+                if r["id"] in row_lines:
+                    f, ln, hn = row_lines[r["id"]]
+                    other = next(x for x in rows if x["id"] != r["id"])
+                    out.append([f, ln, hn, "Sample Number", sid, "DUPLICATE_SAMPLE", "block",
+                                f"Sample number {sid} is already used in {other['hole_number']}."])
+    return out
 
 
 # ---------------------------------------------------------------- export

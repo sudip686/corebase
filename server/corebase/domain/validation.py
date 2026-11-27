@@ -127,7 +127,12 @@ def coerce_value(defn: dict, value: Any) -> Any:
     typ = defn.get("type", "text")
     try:
         if typ == "numeric":
-            return fmt(to_decimal(value))
+            d = to_decimal(value)
+            prec = defn.get("precision")
+            if prec not in (None, ""):  # OBS-047: 12.5 in an integer field is stored and shown as 13
+                from decimal import ROUND_HALF_UP
+                d = d.quantize(Decimal(1).scaleb(-int(prec)), rounding=ROUND_HALF_UP)
+            return fmt(d)
         if typ == "date":
             return parse_date(value)
     except ValueError:

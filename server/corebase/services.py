@@ -8,7 +8,9 @@ from .domain import validation as V
 
 
 # ---------------------------------------------------------------- configuration
-def list_values_map(db: Session, active_only: bool = True) -> dict[str, set[str]]:
+def list_values_map(db: Session, active_only: bool = False) -> dict[str, set[str]]:
+    """List values for validation. Stored data validates against ALL values (BR-LST-02: hiding a value
+    only removes it from pickers); imports of new data pass active_only=True."""
     sql = "SELECT list_id, value FROM list_values" + (" WHERE active = 1" if active_only else "")
     out: dict[str, set[str]] = {}
     for r in db.all(sql):

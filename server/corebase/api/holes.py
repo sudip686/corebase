@@ -34,11 +34,18 @@ def next_hole_number(activity: dict, project_id: str) -> str:
     prefix = activity["prefix"] or "MX"
     while True:
         cand = f"{prefix}-{n:03d}"
-        if not g.db.one("SELECT id FROM holes WHERE project_id = ? AND activity_id = ? AND hole_number = ?",
-                        [project_id, activity["id"], cand]):
+        if not number_taken(project_id, activity["id"], cand):
             g.db.update("activities", activity["id"], {"next_number": n + 1})
             return cand
         n += 1
+
+
+def number_taken(project_id: str, activity_id: str, number: str, exclude: str | None = None, db=None) -> dict | None:
+    """BR-HOLE-01: hole numbers are unique within project + activity, trimmed, ignoring case (DH-001 = dh-001)."""
+    db = db or g.db
+    return db.one("SELECT * FROM holes WHERE project_id = ? AND activity_id = ? AND LOWER(hole_number) = ?"
+                  + (" AND id <> ?" if exclude else ""),
+                  [project_id, activity_id, number.strip().lower()] + ([exclude] if exclude else []))
 
 
 def create_hole(project: dict, activity: dict, number: str | None, values: dict | None = None,
@@ -49,8 +56,7 @@ def create_hole(project: dict, activity: dict, number: str | None, values: dict 
         if not activity["auto_increment"]:
             raise ApiError(422, "INVALID", "Hole number is required.")
         number = next_hole_number(activity, project["id"])
-    if g.db.one("SELECT id FROM holes WHERE project_id = ? AND activity_id = ? AND hole_number = ?",
-                [project["id"], activity["id"], number]):
+    if number_taken(project["id"], activity["id"], number):
         raise ApiError(409, "NAME_TAKEN", f"Hole {number} already exists in this project.")
     t = now()
     h = {"id": new_id(), "project_id": project["id"], "activity_id": activity["id"], "hole_number": number,
@@ -222,19 +228,29 @@ def save_header(hid: str):
     a = g.db.one("SELECT header_id FROM activities WHERE id = ?", [hole["activity_id"]])
     header = header_def(g.db, a["header_id"] if a else None) or {"fields": []}
     defs = {f["id"]: f for f in header["fields"]}
-    before = loads(hole["header_values"], {})
-    vals = dict(before)
-    for fid, v in (d.get("values") or {}).items():
-        if fid not in defs or defs[fid].get("read_only") or defs[fid].get("formula") or defs[fid]["type"] == "file":
-            continue
-        cv = V.coerce_value(defs[fid], v)
-        if cv is None:
-            vals.pop(fid, None)
-        else:
-            vals[fid] = cv
-    upd = {"header_values": dumps(vals), "version": hole["version"] + 1, "updated_by": g.user["id"],
-           "updated_at": now()}
-    g.db.update("holes", hid, upd)
+    for _attempt in range(5):
+        before = loads(hole["header_values"], {})
+        vals = dict(before)
+        for fid, v in (d.get("values") or {}).items():
+            if fid not in defs or defs[fid].get("read_only") or defs[fid].get("formula") or defs[fid]["type"] == "file":
+                continue
+            cv = V.coerce_value(defs[fid], v)
+            if cv is None:
+                vals.pop(fid, None)
+            else:
+                vals[fid] = cv
+        upd = {"header_values": dumps(vals), "version": hole["version"] + 1, "updated_by": g.user["id"],
+               "updated_at": now()}
+        sets = ", ".join(f"{c} = ?" for c in upd)
+        # compare-and-swap: only the changed fields are merged, so a concurrent save of OTHER fields is
+        # re-read and merged; a client that sent an explicit stale version got 409 above.
+        if g.db.execute(f"UPDATE holes SET {sets} WHERE id = ? AND version = ?", [*upd.values(), hid, hole["version"]]) == 1:
+            break
+        if "version" in d:
+            raise ApiError(409, "VERSION_CONFLICT", "Someone else changed this hole. Reload to see the latest.")
+        hole = g.db.one("SELECT * FROM holes WHERE id = ?", [hid])
+    else:
+        raise ApiError(409, "VERSION_CONFLICT", "Someone else changed this hole. Reload to see the latest.")
     history(g.db, g.user, "hole", hid, before, vals)
     hole.update(upd)
     from ..services import computed_header
@@ -294,9 +310,7 @@ def rename(hid: str):
     number = str((request.get_json(silent=True) or {}).get("holeNumber", "")).strip()
     if not number:
         raise ApiError(422, "INVALID", "Hole number is required.")
-    if number != hole["hole_number"] and g.db.one(
-            "SELECT id FROM holes WHERE project_id = ? AND activity_id = ? AND hole_number = ?",
-            [hole["project_id"], hole["activity_id"], number]):
+    if number_taken(hole["project_id"], hole["activity_id"], number, exclude=hid):
         raise ApiError(409, "NAME_TAKEN", f"Hole {number} already exists in this project.")
     g.db.update("holes", hid, {"hole_number": number, "version": hole["version"] + 1,
                                "updated_by": g.user["id"], "updated_at": now()})
@@ -314,6 +328,11 @@ def delete(hid: str):
         raise ApiError(423, "LOCKED", "Locked holes cannot be deleted.")
     if request.args.get("confirm") != hole["hole_number"]:
         raise ApiError(422, "CONFIRM_MISMATCH", "Type the hole number to confirm.")
+    disp = g.db.one("SELECT d.number FROM dispatch_samples s JOIN dispatches d ON d.id = s.dispatch_id "
+                    "WHERE s.hole_id = ? ORDER BY d.number LIMIT 1", [hid])
+    if disp:
+        raise ApiError(409, "HAS_DISPATCHED_SAMPLES", f"{hole['hole_number']} has samples in dispatch {disp['number']}. "
+                                                       "Remove them from the dispatch, or archive the hole instead.")
     path = hole_path(g.db, hole)
     g.db.execute("DELETE FROM table_rows WHERE hole_id = ?", [hid])
     g.db.execute("DELETE FROM files WHERE hole_id = ?", [hid])
@@ -394,9 +413,16 @@ def clone(hid: str):
     hole, project = require_hole(hid, "edit")
     d = request.get_json(silent=True) or {}
     activity = g.db.one("SELECT * FROM activities WHERE id = ?", [hole["activity_id"]])
-    allowed = set(loads(activity["table_ids"], []))
-    requested = d.get("tableIds") if d.get("tableIds") is not None else list(allowed) + ["coordinates"]
-    table_ids = [t for t in requested if t in allowed or t == "coordinates"]
+    from ..services import table_access
+    writable = {t for t in loads(activity["table_ids"], []) if table_access(g.db, g.user, t) == "rw"}
+    if d.get("tableIds") is not None:
+        denied = [t for t in d["tableIds"] if t != "coordinates" and t not in writable]
+        if denied:
+            raise ApiError(403, "READ_ONLY", "You can't clone tables your group can only read or can't see.")
+        requested = d["tableIds"]
+    else:
+        requested = list(writable) + ["coordinates"]
+    table_ids = [t for t in requested if t in writable or t == "coordinates"]
     number = (d.get("holeNumber") or "").strip()
     if not number and not activity["auto_increment"]:
         number = f"{hole['hole_number']}-copy"
