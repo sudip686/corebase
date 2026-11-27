@@ -342,7 +342,7 @@ def c_report():
 def c_roundtrip():
     pid = ctx.project["id"]
     ids = [h["id"] for h in ctx.holes.values()]
-    j = wait_job(ok(api.post(f"/api/projects/{pid}/exports", {"holeIds": ids}), 202).json["id"])
+    j = wait_job(ok(api.post(f"/api/projects/{pid}/exports", {"holeIds": ids, "dateFormat": "iso", "quoting": "minimal", "includeSystemFields": True}), 202).json["id"])
     eq(j["status"], "succeeded", "export job")
     z1 = zipfile.ZipFile(io.BytesIO(ok(api.get(f"/api/files/{j['outputFileId']}")).body))
     names = sorted(z1.namelist())
@@ -372,7 +372,7 @@ def c_roundtrip():
     assert j2["status"] == "succeeded", f"re-import failed: {j2.get('summary')}"
     h2 = ok(api.get(f"/api/projects/{p2['id']}/holes?size=100")).json["items"]
     eq(len(h2), 50, "re-imported holes")
-    j3 = wait_job(ok(api.post(f"/api/projects/{p2['id']}/exports", {"holeIds": [h["id"] for h in h2]}), 202).json["id"])
+    j3 = wait_job(ok(api.post(f"/api/projects/{p2['id']}/exports", {"holeIds": [h["id"] for h in h2], "dateFormat": "iso", "quoting": "minimal", "includeSystemFields": True}), 202).json["id"])
     z2 = zipfile.ZipFile(io.BytesIO(ok(api.get(f"/api/files/{j3['outputFileId']}")).body))
     for n in names:
         a, b = csv_rows(z1.read(n)), csv_rows(z2.read(n))
@@ -398,7 +398,7 @@ def c_xlsx():
     assert j["status"] == "succeeded", f"xlsx import failed: {j.get('summary')}"
     holes = ok(api.get(f"/api/projects/{p['id']}/holes?size=100")).json["items"]
     eq(len(holes), 50, "holes from xlsx")
-    j2 = wait_job(ok(api.post(f"/api/projects/{p['id']}/exports", {"holeIds": [h["id"] for h in holes]}), 202).json["id"])
+    j2 = wait_job(ok(api.post(f"/api/projects/{p['id']}/exports", {"holeIds": [h["id"] for h in holes], "dateFormat": "iso", "quoting": "minimal", "includeSystemFields": True}), 202).json["id"])
     z = zipfile.ZipFile(io.BytesIO(ok(api.get(f"/api/files/{j2['outputFileId']}")).body))
     lith = csv_rows(z.read(next(n for n in z.namelist() if "Lithostructural" in n)))[1:]
     eq(sorted(tuple(r[:7]) for r in lith), sorted(tuple(r) for r in csv_rows(read_data("lithology.csv"))[1:]), "xlsx lithology values")

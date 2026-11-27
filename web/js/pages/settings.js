@@ -244,9 +244,16 @@ function ActivityEditor({ id }) {
     right=${html`<div class="section-title">Logging</div>
       <${Field} label="Header"><select value=${d.header_id || ""} onChange=${(x) => e.set({ header_id: x.target.value })}><option value="">None</option>${(headers.data?.items || []).map((h) => html`<option value=${h.id}>${h.name}</option>`)}</select></${Field}>
       <div class="field"><label>Tables (in order)</label>
-        ${d.table_ids.map((tid, i) => { const t = all.find((x) => x.id === tid); return t && html`<div class="row"><span class="muted">${i + 1}.</span>${t.name} (${t.label})
-          ${t.special_type !== "none" && html`<span class="badge special">${t.special_type.toUpperCase()}</span>`}<span class="small muted">${RULES[t.rule_type]}</span><span class="spacer"></span>
-          <button class="iconbtn" aria-label="Remove" onClick=${() => toggle(tid)}><${Icon} name="x" /></button></div>`; })}
+        ${d.header_id && html`<div class="row"><span class="muted">·</span>${(headers.data?.items || []).find((h) => h.id === d.header_id)?.name || "Header"}<span class="badge special">HEADER</span><span class="spacer"></span></div>
+          <div class="row"><span class="muted">·</span>Coordinates<span class="badge special">COORDINATES</span><span class="spacer"></span></div>`}
+        ${d.table_ids.map((tid, i) => { const t = all.find((x) => x.id === tid); const move = (dir) => { const ids = [...d.table_ids]; const j = i + dir; if (j < 0 || j >= ids.length) return; [ids[i], ids[j]] = [ids[j], ids[i]]; e.set({ table_ids: ids }); };
+          return t && html`<div class="row" key=${tid}><span class="muted">${i + 1}.</span>${t.name} (${t.label})
+          ${t.special_type !== "none" && html`<span class="badge special">${t.special_type.toUpperCase()}</span>`}<span class="small muted">${RULES[t.rule_type]}${t.allow_duplicates ? " · Duplicates" : ""}${t.allow_gaps ? " · Gaps" : ""}</span><span class="spacer"></span>
+          <${Menu} items=${[{ label: "Move up", disabled: i === 0, onClick: () => move(-1) }, { label: "Move down", disabled: i === d.table_ids.length - 1, onClick: () => move(1) },
+            t.special_type === "lithology" && { label: "Update Lithology Table", icon: "edit", onClick: () => navigate(`/configuration/tables/${t.id}`) },
+            { label: "Configure Lists", icon: "list", onClick: () => navigate(`/configuration/tables/${t.id}`) },
+            { label: "Assign Groups", icon: "user", onClick: () => navigate("/configuration/groups") }, "-",
+            { label: "Remove", icon: "trash", onClick: () => toggle(tid) }]} /></div>`; })}
         <${Menu} left items=${all.filter((t) => !d.table_ids.includes(t.id)).map((t) => ({ label: t.name, onClick: () => toggle(t.id) }))}
           trigger=${(o) => html`<button class="btn text" onClick=${o}><${Icon} name="plus" />Add Tables</button>`} /></div>
       <div class="section-title">Sampling</div><div class="small muted">Sample types and analysis flows are planned for M3.</div>`} />`;
