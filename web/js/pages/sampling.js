@@ -156,14 +156,14 @@ export function DispatchList({ projectId }) {
 }
 
 function CertificateUpload({ dispatch, onDone }) {
-  const input = useRef();
+  const input = useRef(); const [busy, setBusy] = useState(false);
   const up = async (f) => {
-    const fd = new FormData(); fd.append("file", f);
+    const fd = new FormData(); fd.append("file", f); setBusy(true); input.current.value = "";
     try { const r = await api.post(`/dispatches/${dispatch.id}/certificates`, fd);
       toast(`Certificate v${r.version}: ${r.results} results` + (r.unknownSamples.length ? ` · ${r.unknownSamples.length} unknown sample IDs (${r.unknownSamples.slice(0, 5).join(", ")})` : ""), r.unknownSamples.length ? "error" : "ok");
-      onDone(r.dispatch); } catch (e) { toastError(e); }
+      onDone(r.dispatch); } catch (e) { toastError(e); } finally { setBusy(false); }
   };
-  return html`<button class="btn outline" onClick=${() => input.current.click()}><${Icon} name="upload" />Import Certificate</button><input type="file" accept=".csv,.xlsx" hidden ref=${input} onChange=${(e) => e.target.files[0] && up(e.target.files[0])} />`;
+  return html`<button class="btn outline" disabled=${busy} onClick=${() => input.current.click()}><${Icon} name="upload" />${busy ? "Importing…" : "Import Certificate"}</button><input type="file" accept=".csv,.xlsx" hidden ref=${input} onChange=${(e) => e.target.files[0] && up(e.target.files[0])} />`;
 }
 
 function StatusModal({ results, onClose, onApply }) {

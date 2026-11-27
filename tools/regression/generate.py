@@ -109,9 +109,10 @@ def generate(holes: int = HOLES, seed: int = SEED, prefix: str = "RG", sample_pr
             sid = f"{sample_prefix}{sample_no:06d}"
             samples.append([hole, fmt(cur), fmt(cur + 1), sid, "ORIG", "", "", fmt(d(rnd.randrange(25, 45)) / 10), f"B{sample_no:06d}"])
             au = d(rnd.randrange(5, 4000)) / 1000
-            cert.append([sid, fmt(au), str(rnd.randrange(20, 900))])
+            cu = rnd.randrange(20, 900)
+            cert.append([sid, fmt(au), str(cu)])
             exp["samplesByType"]["ORIG"] += 1
-            parent, parent_au = sid, au
+            parent, parent_au, parent_cu = sid, au, cu
             cur += 1
             if k == 3:   # standard
                 sample_no += 1
@@ -137,7 +138,7 @@ def generate(holes: int = HOLES, seed: int = SEED, prefix: str = "RG", sample_pr
                 sample_no += 1
                 sid = f"{sample_prefix}{sample_no:06d}"
                 samples.append([hole, fmt(cur), fmt(cur + d("0.05")), sid, "FDUP", "", parent, "3", f"B{sample_no:06d}"])
-                cert.append([sid, fmt((parent_au * d("1.05")).quantize(d("0.001"))), "300"])
+                cert.append([sid, fmt((parent_au * d("1.05")).quantize(d("0.001"))), str(round(parent_cu * 0.96))])
                 exp["samplesByType"]["FDUP"] += 1
                 cur += d("0.05")
         exp["rows"]["samples"] = sum(exp["samplesByType"].values())
