@@ -93,6 +93,8 @@ Optional, but recommended for bigger changes:
 
 GitHub CI runs the tests on SQLite and PostgreSQL, the front-end checks, the smoke test, both regression runs and a Docker build on every push.
 
+`make verify` runs the same four steps quietly: one line per step, with the full log in `/tmp/cb-verify.log`. Add `E2E=1` to include the browser test. It is the recommended way to run the gate.
+
 **Never deploy when any check is red.** Fix the problem or revert the change first.
 
 ---

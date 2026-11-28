@@ -1,4 +1,4 @@
-.PHONY: install dev test test-pg check docker smoke regression regression-pg e2e predeploy
+.PHONY: install dev test test-pg check docker smoke regression regression-pg e2e predeploy verify
 install:            ## install Python deps
 	pip install -r server/requirements-dev.txt
 dev:                ## run locally on http://localhost:8000 with SQLite
@@ -27,3 +27,5 @@ predeploy:          ## run before every deploy: unit tests, web checks, smoke, 5
 	$(MAKE) smoke
 	$(MAKE) regression
 	@echo "predeploy: all checks passed — safe to deploy"
+verify:             ## same gate as predeploy, quiet: one line per step, full log in /tmp/cb-verify.log (add E2E=1 for the browser test)
+	@tools/verify.sh $(if $(E2E),--e2e,)
