@@ -2,6 +2,8 @@
 
 CoreBase is a web app for logging drill holes: configurable headers and interval tables, validation while you type, CSV import, and ZIP/CSV export. This repository is a **proof of concept** that anyone can run locally or deploy to Render in a few minutes.
 
+**Running, deploying, backing up or troubleshooting CoreBase? Read [HANDBOOK.md](HANDBOOK.md).**
+
 
 ## What works in the POC
 
@@ -9,7 +11,7 @@ CoreBase is a web app for logging drill holes: configurable headers and interval
 |---|---|
 | Shell | Notifications bell (replies, @mentions, finished jobs, assignments; unread dot), What's New with build number, Sidebar (Home, Projects, Export Templates, Reporting, Events, Site Settings), top bar, account menu, Leave Feedback |
 | Home | Recent Projects, Recent Events timeline |
-| Projects | Tiles/list views, search, paging, pin projects (pinned first, also on Home) |
+| Projects | Tiles/list views, search, paging, pin projects (pinned first, also on Home), project thumbnail (16:9), project boundaries (KML upload or draw on a map; shown on hole maps) |
 | Drill Holes | Search, Filter (Activity, State, + Add New: hole number, status, created/updated by and date, assigned, has coordinates, any header field), Assign (assignee-only editing), Assigned To column, **New** (auto-numbered MX-000…), **Import** CSV, bulk **Export**, **Change State** (Active/Locked/Archived), Edit Name, Clone (choose tables, clone files), typed-name Delete, Properties panel |
 | Hole header | Autosave on blur, required/min/max/list/date checks with inline errors, file field, **Status** New → In Progress (only when the header is valid), locked = read-only |
 | Tables | AG Grid: blank last row, From prefilled from previous To, Thickness, red error cells with messages (`To must be greater than From.`, `Overlap 5 - 10 is not allowed.`, `Gap 5 - 7 is not allowed.`), ‹ › error navigation, show-only-errors, Create Rows, Jump to Depth, Copy Rows, right-click menu (Delete Selected Row(s), Merge, Split Row, Insert Row Above/Below), paste cells from Excel, download CSV |
@@ -18,9 +20,9 @@ CoreBase is a web app for logging drill holes: configurable headers and interval
 | Sampling | Site Settings → Sampling: analytes & units (detection limits), lab services, reference material (standards with certified value ± SD, blanks), analysis workflows with a dispatch header (client, priority, instructions…, required before dispatch). Samples table with Sample Type / CRM Code / Parent Sample; sample numbers unique per project |
 | Sample Dispatch | Project tab: create a draft from undispatched samples, Dispatch, submittal CSV, import lab certificate CSV (versioned; `<x` = x/2, IS/NSS = no value; unknown sample IDs reported), automatic QAQC status (standards ±2/±3 SD, blanks ≤5×/10× LDL, field duplicates ≤20/30 % RD), change status with reason, Release (failed results held) → Assay Results sheet on the hole |
 | Reporting | QAQC charts: Z-Score, Standard Control, Duplicate Scatterplot, Blank Control (filter by project, analyte, CRM). Custom Reports: header or table data, formula filter, columns or group-by with count/sum/avg/min/max/thickness-weighted average, preview, CSV/Excel job, print to PDF |
-| Events | Events list, Jobs list with download/log, Posts with replies, Visible By, Link to Object, edit own post (no delete except administrators) |
+| Events | Events list, Jobs list with download/log, Posts with replies, Visible By (everyone, administrators or specific users), Link to Object, edit own post (no delete except administrators) |
 | Formulas | Formula language (and/or/not, comparisons, + - * /, ifThen, isEmpty, inList, round, dateDiff, prevRow/nextRow, headerValue…; sandboxed, no eval). Calculated header fields and table columns (read-only, recomputed on read and export). Validations page: rules per table or header with Block / Error / Warning, message, field to flag, live syntax check, Inputs and Functions panels |
-| Access | Admin / editor / read-only per project; Activity Groups give tables read-write or read-only access (one RW group per table, ungrouped tables open to the project; others hidden); personal API tokens (Account → API Tokens) |
+| Access | Admin / editor / read-only per project; users assigned to single activities of a project; user subscription period and expiry; Activity Groups give tables read-write or read-only access (one RW group per table, ungrouped tables open to the project; others hidden); personal API tokens (Account → API Tokens) |
 | Site Settings | Categories (Account → Categories: create, rename across items, delete when unused; suggested in editors), Clone lists, tables, headers, activities and projects; list CSV import (merge) and export; Fields library (every field/column and where it's used), Lists (values, colours, active), Tables (type, gaps/overlaps/duplicates, overlap policy, columns), Headers (fields), Activities (header + tables, prefix), Projects (activities, members editor/read-only), Users (admin, reviewer, active, reset password) |
 | Export Templates | Named per-project templates: choose files (header/tables), columns and order, quoting, date format (YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY), include files, shared/private; pick one in Export Options |
 | Jobs | Import has a mapping step (file → header/table/skip, HoleID/From/To columns, column → field), duplicate-hole check, update-or-stop policy, saved mapping presets, 'did you mean' for unknown list values, and is all-or-nothing with a downloadable error log; export ZIP (one CSV per header/table, CRLF, quoting option, date format), links expire after 3 days |
@@ -38,7 +40,7 @@ Not yet built: points (non-drill-hole) activities, mobile/offline.
 5. Click **Apply**. Render creates the Postgres database and the web service, builds the Docker image and starts it. When the deploy is live, open the `https://corebase-xxxx.onrender.com` URL and sign in.
 6. Add people: **Site Settings → Account → Users → New** (give them a temporary password), then **Site Settings → Projects → {project}** → Assign Users.
 
-Every push to `main` redeploys automatically. `SECRET_KEY` is generated by Render.
+With Auto-Deploy on, every push to `main` redeploys; otherwise use **Manual Deploy → Deploy latest commit** (see HANDBOOK.md §4). `SECRET_KEY` is generated by Render.
 
 Free-plan notes: the web service sleeps after ~15 minutes idle (first request then takes ~1 minute), and Render's free Postgres expires after 30 days. Switch both to paid plans in the Render dashboard for anything beyond a demo.
 
